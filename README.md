@@ -76,12 +76,16 @@ curl -s -X POST $B/api/payments/webhook -H 'Content-Type: application/json' -H "
 curl -s -X POST $B/api/orders/$OID/status -H "Authorization: Bearer $REST" -H 'Content-Type: application/json' -d '{"status":"ACCEPTED"}'
 curl -s -X POST $B/api/orders/$OID/status -H "Authorization: Bearer $REST" -H 'Content-Type: application/json' -d '{"status":"READY"}'
 
-# 4. Rider: ping location, see offers, accept within 30 s
+# 4. Riders: ping location; the worker offers the order to the nearest one within ~1 s; accept within 30 s
 curl -s -X POST $B/api/riders/$RIDER/location -H "Authorization: Bearer $RTOK" -H 'Content-Type: application/json' -d '{"lat":12.972,"lng":77.595}'
-curl -s $B/api/riders/$RIDER/offers -H "Authorization: Bearer $RTOK"      # {"offers":[{"offer_id","order_id"}]}
-OFFER=$(curl -s $B/api/riders/$RIDER/offers -H "Authorization: Bearer $RTOK" | jq -r '.offers[0].offer_id')
+sleep 1
+for i in 0 1; do   # whichever rider got the offer: {"offers":[{"offer_id","order_id"}]}
+  RIDER=$(echo $A | jq -r ".riders[$i].id"); RTOK=$(echo $A | jq -r ".riders[$i].token")
+  OFFER=$(curl -s $B/api/riders/$RIDER/offers -H "Authorization: Bearer $RTOK" | jq -r '.offers[0].offer_id // empty')
+  [ -n "$OFFER" ] && break
+done
 curl -s -X POST $B/api/riders/$RIDER/offers/$OFFER/accept -H "Authorization: Bearer $RTOK"
-# (offer went to the other rider? check .riders[1]; or decline: POST .../offers/$OFFER/reject)
+# or decline so the next rider gets it at once: POST .../offers/$OFFER/reject
 
 # 5. Track (SSE). Browsers: new EventSource(`/api/orders/${id}/track?access_token=${jwt}`)
 curl -N $B/api/orders/$OID/track -H "Authorization: Bearer $CUST"

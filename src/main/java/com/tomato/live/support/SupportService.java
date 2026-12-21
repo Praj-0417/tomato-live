@@ -134,7 +134,7 @@ public class SupportService {
             long mins = Math.max(1, Math.round(((Number) eta.get("eta_seconds")).doubleValue() / 60));
             a.append(" Estimated arrival in about ").append(mins).append(mins == 1 ? " minute." : " minutes.");
         }
-        if (Boolean.TRUE.equals(rider.get("location_known"))) {
+        if (Boolean.TRUE.equals(rider.get("location_known")) && !OrderStatus.valueOf(status).isTerminal()) {
             a.append(" The rider's last location update was ").append(rider.get("seconds_since_last_ping"))
                     .append(" seconds ago.");
         }
