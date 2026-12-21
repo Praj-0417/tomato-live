@@ -26,7 +26,7 @@ flowchart LR
       LOC[location]
       DISP["dispatch<br/>worker + offers"]
       TRACK["tracking<br/>SSE gateway"]
-      SUP["support<br/>(being added)"]
+      SUP["support<br/>(AI + delay classifier)"]
       EVAL["eval<br/>(EVAL_ENABLED)"]
     end
     PG[("PostgreSQL 16<br/>orders, offers, jobs, keys")]
@@ -60,7 +60,7 @@ flowchart LR
 | `tracking` | SSE endpoint, the Redis pub/sub → SSE gateway, tracking projections in Redis (`TrackingState`), `EtaCalculator`. |
 | `eval` | `POST /api/eval/actors` grader hook. The bean exists only when `EVAL_ENABLED=true`. |
 | `spike` | `/spike/db`, `/spike/redis`, `/spike/sse` deployment checks, profile `spike` only. |
-| `support` | AI support, **being added in parallel**; see below. |
+| `support` | AI support (`/api/support/ask`), delay classifier, see below. |
 
 ### Endpoints
 
@@ -76,7 +76,9 @@ flowchart LR
 | `POST /api/riders/{id}/offers/{offerId}/accept` / `.../reject` | that rider | |
 | `POST /api/payments/webhook` | signature | `X-Signature: t=…,v1=…` |
 | `POST /api/eval/actors` | public, when `EVAL_ENABLED=true` | Grader hook |
-| `POST /api/support/ask` | (being added) | AI support |
+| `POST /api/support/ask` | customer (own orders), restaurant (own), admin | AI support, 10/min per user |
+| `GET /api/support/orders/{id}/delay` | as GET order | Delay classification for one order |
+| `GET /api/support/delays` | admin | Ops view of delayed active orders |
 | `/docs`, `/v3/api-docs`, `/actuator/health` | public | |
 
 ## Flow (a): order → payment → READY → dispatch → accept or timeout → delivery
@@ -322,7 +324,7 @@ concurrent pollers against one database.
   accepts. The cost is that orders ignored by several riders wait in 30 s steps. Pending offers
   reserve capacity, which leaves capacity idle briefly (ADR 0005).
 - **Nearest by straight-line distance, top 50 per GEOSEARCH:** cheap. But if the 50 nearest
-  riders are busy, free riders farther out are not considered for that order.
+  riders are busy, free riders farther out are not considered for that order (the limit is 500).
 - **ETA = haversine × 1.3 road factor ÷ smoothed speed**, with a city-average fallback
   (`CITY_SPEED_KMH`, default 20). Sensible and cheap; not a routing engine.
 - **SSE plus fire-and-forget pub/sub:** easy through Caddy, but no replay of missed events;
@@ -331,16 +333,26 @@ concurrent pollers against one database.
   a default (ADR 0002).
 - **One VM:** cheap and enough for the brief, but a single point of failure.
 
-## AI support (being added)
+## AI support
 
-Built in parallel in the `support` package; not in the code as of this writing.
-- `POST /api/support/ask` answers "where is my order?" and "why is it late?". The model can
-  call only read-only tools that return real data: `get_order`, `get_order_timeline` (the
+`support` package: `SupportController`, `SupportService`, `SupportTools`, `DelayClassifier`, `AzureOpenAiClient`.
+- `POST /api/support/ask` `{"order_id", "question"}` answers "where is my order?" and "why is it late?".
+  The only data source is four read-only tools: `get_order`, `get_order_timeline` (the
   `order_events` table), `get_rider_location` (Redis `rider:{id}:loc`) and `get_eta`
-  (`EtaCalculator`). Answers quote tool output; a status the tools did not return is never stated.
-- Azure OpenAI tool calling when `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`,
-  `AZURE_OPENAI_DEPLOYMENT` and `AZURE_OPENAI_API_VERSION` are set. Otherwise a **deterministic
-  fallback** builds the answer from the same tool results.
-- An admin delay classifier labels late orders `NO_RIDER_AVAILABLE`, `RESTAURANT_SLOW`,
-  `RIDER_OFFLINE`, `PAYMENT_PENDING` or `HIGH_DEMAND`. It uses timeline events
-  (e.g. `NO_RIDER_AVAILABLE`, written by the dispatcher), order timestamps and rider presence.
+  (`EtaCalculator`). Each tool re-checks that the caller may see the order.
+- With `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_DEPLOYMENT` set, the
+  model chooses tools via Azure OpenAI tool calling (max 4 rounds, 10 s timeout). The answer
+  is then checked: if it asserts a status the order has never had (e.g. "delivered" for a
+  PLACED order), or no `get_order` call was made, it is discarded and the deterministic answer is
+  returned (`source: "rules_after_llm_rejected"` / `"rules"`). Any LLM error also falls back.
+- Without Azure config the deterministic path answers from the same four tool results.
+- Every response carries `tools_used` (name, arguments, result), `order_status` and the
+  `delay` classification, so an answer can be audited against real data.
+- Rule-based delay classifier (`DelayClassifier`): `PAYMENT_PENDING` (unpaid > 5 min),
+  `RESTAURANT_SLOW` (paid but not accepted > 5 min, or preparing > 20 min),
+  `NO_RIDER_AVAILABLE` (READY, no rider, dispatcher logged `NO_RIDER_AVAILABLE` or > 2 min),
+  `HIGH_DEMAND` (same, while ≥ 20 READY orders wait system-wide), `RIDER_OFFLINE` (assigned
+  rider silent > 60 s). Admin view: `GET /api/support/delays`.
+- Rate limits (`RateLimitInterceptor`, Redis fixed window): 10/min per user on ask, 30/min per
+  IP on auth, 60/min per IP on eval, 3000/min per user elsewhere; webhook exempt.
+

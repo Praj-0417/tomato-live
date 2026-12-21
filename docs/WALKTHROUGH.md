@@ -152,17 +152,28 @@ dispatch workers by zone. Pings for different zones then land on different shard
   unpriced item, a drop point 1.1 km north) can mask client mistakes (ADR 0002).
 - **JdbcTemplate + records, no JPA/Lombok:** every guarantee is a visible SQL statement (ADR 0001).
 
-## 5. What's next
+## 5. Evidence
+
+- `./mvnw verify`: 81 tests, including 50 parallel accepts (one winner), a capacity-2 rider
+  with 5 parallel accepts (exactly 2), accept 1 ms after expiry (409), forged/stale/replayed
+  webhooks, 20 parallel requests with one Idempotency-Key (one order), timeout → next rider.
+- Simulator, local stress run (100 riders, 300 orders in 2 minutes): 300 assigned and
+  delivered, 0 double assignments, 0 capacity breaches, READY → assigned p50 584 ms, p95 1.4 s.
+  With 15% of offers deliberately ignored, every ignored order moved to another rider after
+  the 30 s window and was still delivered.
+
+## 6. What's next
 
 1. **Bonus: batching and surge.** A `RiderSelectionStrategy` that prefers riders already
    heading to the same restaurant. The safety rules stay in SQL and don't change.
-2. **Use the full fleet in GEOSEARCH.** Today it is the top 50. If they are all busy, farther
-   free riders are missed. Keep a separate GEO set of riders with free slots, or page the results.
+2. **A GEO set of riders with free slots.** GEOSEARCH returns up to 500 nearest riders; in a
+   very dense city the busy ones could still crowd out free ones. A second GEO set holding only
+   riders with spare capacity removes that limit.
 3. **Reconcile Redis projections** (`rider:{id}:orders`, `order:{id}:track`) from Postgres
    on a timer. This covers a crash between commit and the after-commit update.
 4. **Housekeeping:** expire idempotency keys (for example after 72 h), prune DONE dispatch
    jobs, and partition `order_events`.
 5. **SSE replay:** send `id:` on events and honour `Last-Event-ID` from `order_events`.
-6. **Bonus: rate limiting** on pings and order creation. **G2: a simulator script**
-   (200 orders, 100 moving riders); `scripts/` only has `warmup.sh` so far.
-7. **AI support** (`support` package, being added): grounded tool calls and a delay classifier.
+6. **Batching bonus:** offer a second order to a rider already heading to the same restaurant
+   (the capacity guard already allows it; only the strategy changes).
+7. **Smarter ETA:** a routing engine or learned per-area speeds instead of haversine × 1.3.

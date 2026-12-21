@@ -90,6 +90,6 @@ describe how that company runs today.
 - **Azure OpenAI function calling**
   https://learn.microsoft.com/en-us/azure/ai-services/openai/how-to/function-calling
   The model returns `tool_calls`, the app runs them and replies with `role: "tool"` messages.
-  The guidance the support module (being added) follows: validate the name and arguments,
+  The guidance the support module follows: validate the name and arguments,
   use read-only, least-privilege tools, and never take facts from the model. Tools read real
   order data, and a deterministic fallback answers when Azure OpenAI is not configured.

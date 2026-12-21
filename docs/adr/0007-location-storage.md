@@ -38,3 +38,10 @@ Speed: the client's `speed_mps`, else distance/time since the last ping; EMA α 
   unsafe assignment, because assignment is decided in Postgres.
 - `COUNT 50` means that if the 50 nearest riders are all busy, free riders farther out are
   not seen for that order. Fine at the brief's scale; see "What's next" in WALKTHROUGH.
+
+## Addendum: what counts as "silent"
+
+A rider app that polls `GET /api/riders/{id}/offers` or accepts an offer is clearly alive, so
+those calls refresh last-seen at the rider's last known position (`LocationService.heartbeat`).
+Only riders that have sent at least one position can become visible this way. "Silent for 60 s"
+therefore means no request at all from the rider's app for 60 s.
