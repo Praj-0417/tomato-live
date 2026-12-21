@@ -4,8 +4,74 @@ spring:
   threads:
     virtual:
       enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/tomato}
+    username: ${DATABASE_USER:tomato}
+    password: ${DATABASE_PASSWORD:tomato}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+  flyway:
+    enabled: true
+  mvc:
+    async:
+      request-timeout: -1
+
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+  shutdown: graceful
+
+app:
+  auth:
+    jwt-secret: ${JWT_SECRET:}
+    token-ttl: ${TOKEN_TTL:24h}
+    eval-token-ttl: ${EVAL_TOKEN_TTL:7d}
+    admin-email: ${ADMIN_EMAIL:}
+    admin-password: ${ADMIN_PASSWORD:}
+  eval:
+    enabled: ${EVAL_ENABLED:false}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+    tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+  location:
+    offline-after-seconds: 60
+    sweep-interval-ms: 5000
+  dispatch:
+    radii-km: [1, 2, 4, 8]
+    search-limit: 50
+    offer-ttl-seconds: 30
+    poll-interval-ms: 250
+    batch-size: 20
+    lease-seconds: 15
+    retry-delay-seconds: 2
+    offline-after-seconds: 60
+  tracking:
+    city-speed-kmh: ${CITY_SPEED_KMH:20}
+
+springdoc:
+  swagger-ui:
+    path: /docs
+  api-docs:
+    path: /v3/api-docs
+
 management:
   endpoints:
     web:
       exposure:
         include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:logstash}
