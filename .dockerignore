@@ -1,0 +1,9 @@
+target
+.git
+.env
+.idea
+deploy
+docs
+scripts
+.claude
+.agents

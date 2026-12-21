@@ -1,0 +1,52 @@
+name: Deploy
+
+# Runs after CI succeeds on main. The VM pulls and rebuilds; secrets never leave GitHub.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+
+      - name: Pull, rebuild, wait for health, warm up
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /opt/tomato
+          git pull --ff-only
+          COMPOSE="docker compose -f deploy/docker-compose.prod.yml --env-file .env"
+          $COMPOSE up -d --build
+          for i in $(seq 1 60); do
+            if $COMPOSE exec -T app curl -fsS http://localhost:8080/actuator/health | grep -q '"status":"UP"'; then
+              echo "app is UP after $((i * 5))s"; break
+            fi
+            if [ "$i" -eq 60 ]; then echo "app never became healthy"; $COMPOSE logs --tail=200 app; exit 1; fi
+            sleep 5
+          done
+          set -a; . ./.env; set +a
+          ./scripts/warmup.sh "https://$APP_DOMAIN"
+          docker image prune -f >/dev/null
+          REMOTE
