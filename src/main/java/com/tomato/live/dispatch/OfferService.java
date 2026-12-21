@@ -106,6 +106,10 @@ public class OfferService {
         MDC.put("order_id", orderId.toString());
         int assigned = orders.assignRider(orderId, riderId);
         if (assigned == 0) {
+            OrderRow current = orders.find(orderId).orElseThrow();
+            if (current.riderId() == null) {
+                throw ApiException.conflict("ORDER_NOT_AVAILABLE", "The order is " + current.status() + " and can no longer be assigned");
+            }
             throw ApiException.conflict("ORDER_ALREADY_ASSIGNED", "This order is no longer available");
         }
         if (riders.takeSlot(riderId) == 0) {

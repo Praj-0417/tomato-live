@@ -38,6 +38,11 @@ public class WebhookSignatureVerifier {
     }
 
     public void verify(String header, String rawBody) {
+        verify(header, rawBody.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Verifies over the exact bytes received, independent of any declared charset. */
+    public void verify(String header, byte[] rawBody) {
         if (header == null || header.isBlank()) {
             throw invalid("Missing X-Signature header");
         }
@@ -70,7 +75,7 @@ public class WebhookSignatureVerifier {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "STALE_SIGNATURE",
                     "Signature timestamp is outside the " + toleranceSeconds + "s tolerance window");
         }
-        byte[] expected = hmac(timestamp + "." + rawBody);
+        byte[] expected = hmac(concat((timestamp + ".").getBytes(StandardCharsets.UTF_8), rawBody));
         for (String candidate : signatures) {
             byte[] given;
             try {
@@ -87,14 +92,22 @@ public class WebhookSignatureVerifier {
 
     /** Exposed for tests and the simulator, which sign events like the mock provider does. */
     public String sign(long timestamp, String rawBody) {
-        return "t=" + timestamp + ",v1=" + HexFormat.of().formatHex(hmac(timestamp + "." + rawBody));
+        return "t=" + timestamp + ",v1=" + HexFormat.of().formatHex(
+                hmac((timestamp + "." + rawBody).getBytes(StandardCharsets.UTF_8)));
     }
 
-    private byte[] hmac(String payload) {
+    private static byte[] concat(byte[] a, byte[] b) {
+        byte[] out = new byte[a.length + b.length];
+        System.arraycopy(a, 0, out, 0, a.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    private byte[] hmac(byte[] payload) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            return mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
+            return mac.doFinal(payload);
         } catch (NoSuchAlgorithmException | InvalidKeyException e) {
             throw new IllegalStateException(e);
         }

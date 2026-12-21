@@ -20,7 +20,8 @@ import tools.jackson.databind.JsonNode;
  * Processes verified payment webhooks exactly once per event id.
  *
  * <p>The event row and the order update commit together. A replay inserts nothing
- * (primary key conflict) and changes nothing: 200 with duplicate=true, see
+ * (primary key conflict) and changes nothing; it is answered 409 DUPLICATE_EVENT
+ * (PAYMENT_REJECT_REPLAYS=false switches to Stripe-style 200 duplicate=true), see
  * docs/adr/0004-webhook-replay.md. Unknown order or wrong amount roll the whole thing
  * back, so the event is not recorded and a corrected retry can still succeed.
  */
@@ -35,9 +36,13 @@ public class PaymentService {
     private final TransactionTemplate tx;
     private final Json json;
     private final TrackingState tracking;
+    private final boolean rejectDuplicates;
 
     public PaymentService(WebhookSignatureVerifier verifier, JdbcTemplate jdbc, OrderRepository orders,
-                          TransactionTemplate tx, Json json, TrackingState tracking) {
+                          TransactionTemplate tx, Json json, TrackingState tracking,
+                          @org.springframework.beans.factory.annotation.Value("${app.payment.reject-replays:true}")
+                          boolean rejectDuplicates) {
+        this.rejectDuplicates = rejectDuplicates;
         this.verifier = verifier;
         this.jdbc = jdbc;
         this.orders = orders;
@@ -46,9 +51,9 @@ public class PaymentService {
         this.tracking = tracking;
     }
 
-    public Map<String, Object> handle(String signatureHeader, String rawBody) {
+    public Map<String, Object> handle(String signatureHeader, byte[] rawBody) {
         verifier.verify(signatureHeader, rawBody); // 401 before we even parse
-        Event event = parse(rawBody);
+        Event event = parse(new String(rawBody, java.nio.charset.StandardCharsets.UTF_8));
         if (!SUCCEEDED.equals(event.type())) {
             return response(event.id(), false, "ignored", "Event type " + event.type() + " is not handled");
         }
@@ -59,6 +64,11 @@ public class PaymentService {
                     INSERT INTO payment_events (event_id, order_id, type, amount) VALUES (?, ?, ?, ?)
                     ON CONFLICT (event_id) DO NOTHING""", event.id(), event.orderId(), event.type(), event.amount());
             if (inserted == 0) {
+                if (rejectDuplicates) {
+                    throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_EVENT",
+                            "Event already processed; replay rejected and nothing changed",
+                            Map.of("event_id", event.id(), "duplicate", true));
+                }
                 return response(event.id(), true, "duplicate", "Event already processed; nothing changed");
             }
             if (order.total().compareTo(event.amount()) != 0) {

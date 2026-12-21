@@ -18,6 +18,12 @@ public record AuthProperties(String jwtSecret, Duration tokenTtl, Duration evalT
         if (jwtSecret == null || jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("JWT_SECRET must be set and at least 32 bytes long");
         }
+        if (jwtSecret.toLowerCase(java.util.Locale.ROOT).contains("change-me")) {
+            throw new IllegalStateException("JWT_SECRET still has the .env.example placeholder; generate one with openssl rand -hex 32");
+        }
+        if (adminPassword != null && adminPassword.toLowerCase(java.util.Locale.ROOT).contains("change-me")) {
+            throw new IllegalStateException("ADMIN_PASSWORD still has the .env.example placeholder");
+        }
         tokenTtl = tokenTtl == null ? Duration.ofHours(24) : tokenTtl;
         evalTokenTtl = evalTokenTtl == null ? Duration.ofDays(7) : evalTokenTtl;
     }

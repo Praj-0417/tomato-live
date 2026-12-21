@@ -1,5 +1,6 @@
 package com.tomato.live.location;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
@@ -12,9 +13,9 @@ public final class LocationDtos {
 
     /** A rider ping. speed_mps and heading are optional; server time is authoritative. */
     public record PingRequest(
-            @NotNull @DecimalMin("-90") @DecimalMax("90") Double lat,
-            @NotNull @DecimalMin("-180") @DecimalMax("180") Double lng,
-            @DecimalMin("0") @DecimalMax("60") Double speedMps,
+            @NotNull @DecimalMin("-90") @DecimalMax("90") @JsonAlias({"latitude"}) Double lat,
+            @NotNull @DecimalMin("-180") @DecimalMax("180") @JsonAlias({"lon", "long", "longitude"}) Double lng,
+            @DecimalMin("0") @DecimalMax("60") @JsonAlias({"speed"}) Double speedMps,
             @DecimalMin("0") @DecimalMax("360") Double heading) {
     }
 

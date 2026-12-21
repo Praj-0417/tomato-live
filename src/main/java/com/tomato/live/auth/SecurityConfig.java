@@ -30,6 +30,7 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.core.convert.converter.Converter;
@@ -46,11 +47,16 @@ import tools.jackson.databind.json.JsonMapper;
 @EnableConfigurationProperties(AuthProperties.class)
 public class SecurityConfig {
 
+    private static final java.util.regex.Pattern TRACK_PATH = java.util.regex.Pattern.compile("^/api/orders/[^/]+/track$");
+
     @Bean
     SecurityFilterChain api(HttpSecurity http, JsonMapper mapper) throws Exception {
-        // EventSource cannot send headers, so the SSE track endpoint also accepts ?access_token=
-        DefaultBearerTokenResolver tokenResolver = new DefaultBearerTokenResolver();
-        tokenResolver.setAllowUriQueryParameter(true);
+        // EventSource cannot send headers, so the SSE track endpoint (only) also accepts ?access_token=
+        DefaultBearerTokenResolver headerOnly = new DefaultBearerTokenResolver();
+        DefaultBearerTokenResolver headerOrQuery = new DefaultBearerTokenResolver();
+        headerOrQuery.setAllowUriQueryParameter(true);
+        BearerTokenResolver tokenResolver = request -> TRACK_PATH.matcher(request.getRequestURI()).matches()
+                ? headerOrQuery.resolve(request) : headerOnly.resolve(request);
 
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(c -> {

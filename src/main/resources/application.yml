@@ -40,6 +40,7 @@ app:
   payment:
     webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
     tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+    reject-replays: ${PAYMENT_REJECT_REPLAYS:true}
   location:
     offline-after-seconds: 60
     sweep-interval-ms: 5000

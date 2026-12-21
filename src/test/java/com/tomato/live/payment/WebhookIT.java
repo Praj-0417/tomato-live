@@ -66,8 +66,8 @@ class WebhookIT extends IntegrationTest {
 
         assertThat(first.status()).isEqualTo(200);
         assertThat(first.body().get("duplicate").asBoolean()).isFalse();
-        assertThat(replay.status()).isEqualTo(200);
-        assertThat(replay.body().get("duplicate").asBoolean()).isTrue();
+        assertThat(replay.status()).isEqualTo(409);
+        assertThat(replay.code()).isEqualTo("DUPLICATE_EVENT");
         assertThat(jdbc.queryForObject("SELECT count(*)::int FROM payment_events WHERE event_id = ?", Integer.class, evt))
                 .isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*)::int FROM order_events WHERE order_id = ?::uuid AND type = 'PAYMENT_SUCCEEDED'",
@@ -89,6 +89,35 @@ class WebhookIT extends IntegrationTest {
         String right = body(evt, order, 250.5);
         assertThat(send(right, TestApi.sign(right, TestApi.now())).status()).isEqualTo(200);
         assertThat(paymentStatus(order)).isEqualTo("PAID");
+    }
+
+    @Test
+    void parallelDuplicateDeliveriesProcessOnce() throws Exception {
+        String order = newOrder(100);
+        String b = body("evt_" + UUID.randomUUID(), order, 100);
+        String sig = TestApi.sign(b, TestApi.now());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(10);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        var futures = new java.util.ArrayList<java.util.concurrent.Future<Res>>();
+        for (int i = 0; i < 10; i++) {
+            futures.add(pool.submit(() -> {
+                go.await();
+                return send(b, sig);
+            }));
+        }
+        go.countDown();
+        int ok = 0;
+        int dup = 0;
+        for (var f : futures) {
+            int s = f.get().status();
+            ok += s == 200 ? 1 : 0;
+            dup += s == 409 ? 1 : 0;
+        }
+        pool.shutdown();
+        assertThat(ok).isEqualTo(1);
+        assertThat(dup).isEqualTo(9);
+        assertThat(jdbc.queryForObject("SELECT count(*)::int FROM order_events WHERE order_id = ?::uuid AND type = 'PAYMENT_SUCCEEDED'",
+                Integer.class, order)).isEqualTo(1);
     }
 
     @Test

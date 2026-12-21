@@ -38,16 +38,23 @@ public class RiderRepository {
     }
 
     /**
-     * Locks the rider row, then counts pending offers in a separate statement. Under
+     * Locks the rider row (or skips it if someone else holds it), then counts pending offers in a separate statement. Under
      * READ COMMITTED each statement takes a fresh snapshot, so the count is taken after
      * the lock and sees offers committed by whoever held it before us.
      */
-    public Load lockAndLoad(UUID id) {
-        var row = jdbc.queryForMap("SELECT capacity, active_orders FROM riders WHERE id = ? FOR UPDATE", id);
+    public java.util.Optional<Load> tryLockAndLoad(UUID id) {
+        // SKIP LOCKED: if another worker or an accept holds this rider, move on to the next
+        // candidate instead of waiting; two workers can then never deadlock on rider rows.
+        var rows = jdbc.queryForList("SELECT capacity, active_orders FROM riders WHERE id = ? FOR UPDATE SKIP LOCKED", id);
+        if (rows.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        var row = rows.get(0);
         Integer pending = jdbc.queryForObject("""
                 SELECT count(*)::int FROM offers WHERE rider_id = ? AND status = 'PENDING' AND expires_at > now()""",
                 Integer.class, id);
-        return new Load(id, (Integer) row.get("capacity"), (Integer) row.get("active_orders"), pending == null ? 0 : pending);
+        return java.util.Optional.of(new Load(id, (Integer) row.get("capacity"), (Integer) row.get("active_orders"),
+                pending == null ? 0 : pending));
     }
 
     /** The capacity guard of the accept transaction. 0 rows = rider is full. */
@@ -55,8 +62,9 @@ public class RiderRepository {
         return jdbc.update("UPDATE riders SET active_orders = active_orders + 1 WHERE id = ? AND active_orders < capacity", id);
     }
 
-    public void releaseSlot(UUID id) {
-        jdbc.update("UPDATE riders SET active_orders = active_orders - 1 WHERE id = ? AND active_orders > 0", id);
+    /** Returns false if the counter was already 0, which would mean drift; callers log it. */
+    public boolean releaseSlot(UUID id) {
+        return jdbc.update("UPDATE riders SET active_orders = active_orders - 1 WHERE id = ? AND active_orders > 0", id) == 1;
     }
 
     public void markOnline(UUID id) {

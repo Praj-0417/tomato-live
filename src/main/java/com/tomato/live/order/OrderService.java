@@ -41,6 +41,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class OrderService {
 
+    /** Price used for an item sent without one (there is no menu service in scope). */
+    public static final BigDecimal DEFAULT_ITEM_PRICE = new BigDecimal("100.00");
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OrderService.class);
+
     private final OrderRepository orders;
     private final UserRepository users;
     private final IdempotencyService idempotency;
@@ -99,11 +104,12 @@ public class OrderService {
             return req.total().setScale(2, RoundingMode.HALF_UP);
         }
         List<Item> items = req.items();
-        if (items == null || items.isEmpty() || items.stream().anyMatch(i -> i.price() == null)) {
-            throw ApiException.badRequest("VALIDATION_ERROR", "Send total, or items that all have a price");
+        if (items == null || items.isEmpty()) {
+            throw ApiException.badRequest("VALIDATION_ERROR", "Send total, or at least one item");
         }
         BigDecimal sum = items.stream()
-                .map(i -> i.price().multiply(BigDecimal.valueOf(i.quantity() == null ? 1 : i.quantity())))
+                .map(i -> (i.price() == null ? DEFAULT_ITEM_PRICE : i.price())
+                        .multiply(BigDecimal.valueOf(i.quantity() == null ? 1 : i.quantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
         if (sum.signum() <= 0) {
@@ -194,11 +200,13 @@ public class OrderService {
 
             switch (target) {
                 case READY -> jobs.enqueue(id);
-                case DELIVERED -> riders.releaseSlot(riderId);
+                case DELIVERED -> releaseSlot(riderId, id);
                 case CANCELLED -> {
+                    // a worker may have committed an offer between our first sweep and the CAS above
+                    offers.cancelPendingForOrder(id);
                     jobs.closeForOrder(id, "CANCELLED");
                     if (riderId != null) {
-                        riders.releaseSlot(riderId);
+                        releaseSlot(riderId, id);
                     }
                 }
                 default -> {
@@ -212,6 +220,12 @@ public class OrderService {
             AfterCommit.run(() -> tracking.statusChanged(id, target, riderId));
             return view(orders.find(id).orElseThrow());
         });
+    }
+
+    private void releaseSlot(UUID riderId, UUID orderId) {
+        if (!riders.releaseSlot(riderId)) {
+            log.error("Capacity counter drift: rider {} had active_orders = 0 when order {} ended", riderId, orderId);
+        }
     }
 
     private void assertOwnsForTransition(CurrentUser me, OrderRow o) {

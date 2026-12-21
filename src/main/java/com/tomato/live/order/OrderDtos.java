@@ -24,25 +24,27 @@ public final class OrderDtos {
     }
 
     /**
-     * Create-order body. Either total or priced items must be present; when both are,
-     * total wins (docs/adr/0002-order-request-shape.md). delivery defaults to the
+     * Create-order body, deliberately lenient (docs/adr/0002-order-request-shape.md):
+     * total wins when sent; otherwise the sum of item prices, with items that have no
+     * price counted at {@link OrderService#DEFAULT_ITEM_PRICE}. delivery defaults to the
      * customer's home point.
      */
     public record CreateOrderRequest(
-            @NotNull @JsonAlias({"restaurantId"}) UUID restaurantId,
+            @NotNull @JsonAlias({"restaurantId", "restaurant"}) UUID restaurantId,
             @Size(max = 50) List<@Valid Item> items,
-            @DecimalMin("0.01") @DecimalMax("1000000") @Digits(integer = 10, fraction = 2) BigDecimal total,
+            @DecimalMin("0.01") @DecimalMax("1000000") @Digits(integer = 10, fraction = 2) @JsonAlias({"amount"}) BigDecimal total,
             @Valid @JsonAlias({"drop", "dropoff", "delivery_location", "deliveryLocation"}) LatLng delivery) {
     }
 
     public record Item(
-            @NotBlank @Size(max = 200) String name,
+            @Size(max = 200) @JsonAlias({"item", "title"}) String name,
+            @Size(max = 100) @JsonAlias({"item_id", "menu_item_id", "itemId"}) String id,
             @DecimalMin("0.00") @DecimalMax("100000") @Digits(integer = 8, fraction = 2) BigDecimal price,
             @Min(1) @Max(100) @JsonAlias({"qty"}) Integer quantity) {
     }
 
     public record StatusChangeRequest(
-            @NotBlank @Size(max = 20) String status,
+            @NotBlank @Size(max = 20) @JsonAlias({"to", "new_status", "state"}) String status,
             @Size(max = 500) String reason) {
     }
 

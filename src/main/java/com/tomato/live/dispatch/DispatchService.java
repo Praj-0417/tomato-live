@@ -83,8 +83,8 @@ public class DispatchService {
 
         var candidates = strategy.rank(order.restaurantLat(), order.restaurantLng(), offers.ridersTried(orderId));
         for (RiderSelectionStrategy.Candidate c : candidates) {
-            RiderRepository.Load load = riders.lockAndLoad(c.riderId());     // 3. rider (locked)
-            if (!load.hasFreeSlot()) {
+            RiderRepository.Load load = riders.tryLockAndLoad(c.riderId()).orElse(null); // 3. rider (locked)
+            if (load == null || !load.hasFreeSlot()) {
                 continue;
             }
             UUID offerId = UUID.randomUUID();

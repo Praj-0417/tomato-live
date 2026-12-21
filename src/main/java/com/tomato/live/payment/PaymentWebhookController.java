@@ -21,15 +21,15 @@ public class PaymentWebhookController {
         this.payments = payments;
     }
 
-    /** The body is taken as a raw String so the HMAC is checked over the exact bytes sent. */
+    /** The body is taken as raw bytes so the HMAC is checked over exactly what was sent. */
     @PostMapping(value = "/webhook")
     @Operation(summary = "Payment webhook. Body {id, type: payment.succeeded, data: {order_id, amount}}. "
-            + "Forged or stale signature → 401, replayed event id → 200 with duplicate=true and no change, "
+            + "Forged or stale signature → 401, replayed event id → 409 DUPLICATE_EVENT and no change, "
             + "amount ≠ order total → 422.")
     public Map<String, Object> webhook(
             @Parameter(description = "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, \"<t>.<raw body>\")>")
             @RequestHeader(value = "X-Signature", required = false) String signature,
-            @RequestBody(required = false) String rawBody) {
-        return payments.handle(signature, rawBody == null ? "" : rawBody);
+            @RequestBody(required = false) byte[] rawBody) {
+        return payments.handle(signature, rawBody == null ? new byte[0] : rawBody);
     }
 }
