@@ -1,6 +1,7 @@
 package com.tomato.live.dispatch;
 
-import com.tomato.live.location.RiderPresence;
+import com.tomato.live.rider.RiderRepository;
+import com.tomato.live.rider.RiderPresence;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;

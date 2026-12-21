@@ -1,10 +1,11 @@
 package com.tomato.live.location;
 
+import com.tomato.live.rider.RiderPresence;
 import com.tomato.live.auth.CurrentUser;
 import com.tomato.live.auth.Role;
 import com.tomato.live.common.ApiException;
 import com.tomato.live.common.Geo;
-import com.tomato.live.dispatch.RiderRepository;
+import com.tomato.live.rider.RiderRepository;
 import com.tomato.live.location.LocationDtos.PingRequest;
 import com.tomato.live.location.LocationDtos.PingResponse;
 import com.tomato.live.tracking.EtaCalculator;

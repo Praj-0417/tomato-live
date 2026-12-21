@@ -98,11 +98,4 @@ public class OfferRepository {
                 (rs, i) -> new PendingForRider(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class)),
                 riderId);
     }
-
-    public boolean riderHasPendingOfferFor(UUID riderId, UUID orderId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM offers
-                              WHERE rider_id = ? AND order_id = ? AND status = 'PENDING' AND expires_at > now())""",
-                Boolean.class, riderId, orderId));
-    }
 }

@@ -1,4 +1,4 @@
-package com.tomato.live.location;
+package com.tomato.live.rider;
 
 import java.time.Duration;
 import java.util.ArrayList;

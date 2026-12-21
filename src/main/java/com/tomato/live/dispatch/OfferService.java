@@ -1,5 +1,6 @@
 package com.tomato.live.dispatch;
 
+import com.tomato.live.rider.RiderRepository;
 import com.tomato.live.auth.CurrentUser;
 import com.tomato.live.auth.Role;
 import com.tomato.live.common.AfterCommit;

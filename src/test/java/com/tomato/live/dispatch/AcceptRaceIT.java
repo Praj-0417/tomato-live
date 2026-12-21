@@ -24,6 +24,9 @@ import org.springframework.dao.DataIntegrityViolationException;
  */
 class AcceptRaceIT extends IntegrationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.transaction.support.TransactionTemplate tx;
+
     @Test
     void fiftyParallelAcceptsOfOneOfferProduceExactlyOneWinner() throws Exception {
         var a = api.actors(1, 1, 1, 2, TestApi.randomPoint());
@@ -141,8 +144,13 @@ class AcceptRaceIT extends IntegrationTest {
     /** READY order whose dispatch job is closed so the worker does not interfere. */
     private String readyOrderWithoutDispatch(Actor customer, Actor restaurant) {
         String id = api.readyOrder(customer, restaurant, 250);
-        jdbc.update("UPDATE dispatch_jobs SET status = 'CANCELLED' WHERE order_id = ?::uuid", id);
-        jdbc.update("UPDATE offers SET status = 'CANCELLED' WHERE order_id = ?::uuid AND status = 'PENDING'", id);
+        // Take the order row lock first: this waits for a worker transaction that may be
+        // offering the order right now, instead of deadlocking with it on the offers index.
+        tx.executeWithoutResult(s -> {
+            jdbc.queryForObject("SELECT id FROM orders WHERE id = ?::uuid FOR UPDATE", Object.class, id);
+            jdbc.update("UPDATE dispatch_jobs SET status = 'CANCELLED' WHERE order_id = ?::uuid", id);
+            jdbc.update("UPDATE offers SET status = 'CANCELLED' WHERE order_id = ?::uuid AND status = 'PENDING'", id);
+        });
         return id;
     }
 

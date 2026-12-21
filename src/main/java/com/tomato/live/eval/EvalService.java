@@ -8,7 +8,7 @@ import com.tomato.live.eval.EvalDtos.Actor;
 import com.tomato.live.eval.EvalDtos.ActorsRequest;
 import com.tomato.live.eval.EvalDtos.ActorsResponse;
 import com.tomato.live.eval.EvalDtos.RiderActor;
-import com.tomato.live.location.RiderPresence;
+import com.tomato.live.rider.RiderPresence;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;

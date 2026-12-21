@@ -87,6 +87,14 @@ public class OrderRepository {
         return rows.stream().findFirst();
     }
 
+    /** A rider may read an order while holding a live (pending, unexpired) offer for it. */
+    public boolean riderHasLiveOffer(UUID riderId, UUID orderId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM offers
+                               WHERE rider_id = ? AND order_id = ? AND status = 'PENDING' AND expires_at > now())""",
+                Boolean.class, riderId, orderId));
+    }
+
     /** A cancelled order that was already paid owes the customer a refund. @return true if flagged */
     public boolean flagRefundIfPaid(UUID id) {
         return jdbc.update("UPDATE orders SET payment_status = 'REFUND_REQUIRED', updated_at = now() "

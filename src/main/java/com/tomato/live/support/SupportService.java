@@ -4,7 +4,7 @@ import com.tomato.live.auth.CurrentUser;
 import com.tomato.live.auth.Role;
 import com.tomato.live.common.ApiException;
 import com.tomato.live.common.Json;
-import com.tomato.live.location.RiderPresence;
+import com.tomato.live.rider.RiderPresence;
 import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderRow;
 import com.tomato.live.order.OrderStatus;

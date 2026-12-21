@@ -1,4 +1,4 @@
-package com.tomato.live.dispatch;
+package com.tomato.live.rider;
 
 import java.util.Collection;
 import java.util.List;

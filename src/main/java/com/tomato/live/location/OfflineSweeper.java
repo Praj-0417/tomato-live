@@ -1,6 +1,7 @@
 package com.tomato.live.location;
 
-import com.tomato.live.dispatch.RiderRepository;
+import com.tomato.live.rider.RiderPresence;
+import com.tomato.live.rider.RiderRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;

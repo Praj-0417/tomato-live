@@ -3,20 +3,15 @@ package com.tomato.live.order;
 import com.tomato.live.auth.CurrentUser;
 import com.tomato.live.auth.Role;
 import com.tomato.live.auth.UserRepository;
-import com.tomato.live.common.AfterCommit;
 import com.tomato.live.common.ApiException;
 import com.tomato.live.common.IdempotencyService;
 import com.tomato.live.common.Json;
 import com.tomato.live.common.LatLng;
-import com.tomato.live.dispatch.DispatchJobRepository;
-import com.tomato.live.dispatch.OfferRepository;
-import com.tomato.live.dispatch.RiderRepository;
 import com.tomato.live.order.OrderDtos.CreateOrderRequest;
 import com.tomato.live.order.OrderDtos.Item;
 import com.tomato.live.order.OrderDtos.OrderEventView;
 import com.tomato.live.order.OrderDtos.OrderView;
 import com.tomato.live.order.OrderDtos.TimelineView;
-import com.tomato.live.tracking.TrackingState;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.LinkedHashMap;
@@ -26,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -49,23 +45,16 @@ public class OrderService {
     private final OrderRepository orders;
     private final UserRepository users;
     private final IdempotencyService idempotency;
-    private final DispatchJobRepository jobs;
-    private final OfferRepository offers;
-    private final RiderRepository riders;
-    private final TrackingState tracking;
+    private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
     private final Json json;
 
     public OrderService(OrderRepository orders, UserRepository users, IdempotencyService idempotency,
-                        DispatchJobRepository jobs, OfferRepository offers, RiderRepository riders,
-                        TrackingState tracking, TransactionTemplate tx, Json json) {
+                        ApplicationEventPublisher events, TransactionTemplate tx, Json json) {
         this.orders = orders;
         this.users = users;
         this.idempotency = idempotency;
-        this.jobs = jobs;
-        this.offers = offers;
-        this.riders = riders;
-        this.tracking = tracking;
+        this.events = events;
         this.tx = tx;
         this.json = json;
     }
@@ -170,7 +159,7 @@ public class OrderService {
             case ADMIN -> true;
             case CUSTOMER -> o.customerId().equals(me.id());
             case RESTAURANT -> o.restaurantId().equals(me.id());
-            case RIDER -> me.id().equals(o.riderId()) || offers.riderHasPendingOfferFor(me.id(), o.id());
+            case RIDER -> me.id().equals(o.riderId()) || orders.riderHasLiveOffer(me.id(), o.id());
         };
         if (!ok) {
             throw ApiException.forbidden("You do not have access to this order");
@@ -205,9 +194,8 @@ public class OrderService {
                 throw ApiException.conflict("RIDER_NOT_ASSIGNED", "No rider has accepted this order yet");
             }
 
-            // Lock order: offers before orders, same as the accept transaction, so the two never deadlock.
             if (target == OrderStatus.CANCELLED) {
-                offers.cancelPendingForOrder(id);
+                events.publishEvent(new OrderEvents.Cancelling(id)); // dispatch locks its offers first
             }
 
             Optional<Optional<UUID>> result = orders.transition(id, from, target, requirePaid,
@@ -218,23 +206,12 @@ public class OrderService {
             }
             UUID riderId = result.get().orElse(null);
 
-            switch (target) {
-                case READY -> jobs.enqueue(id);
-                case DELIVERED -> releaseSlot(riderId, id);
-                case CANCELLED -> {
-                    // a worker may have committed an offer between our first sweep and the CAS above
-                    offers.cancelPendingForOrder(id);
-                    jobs.closeForOrder(id, "CANCELLED");
-                    if (riderId != null) {
-                        releaseSlot(riderId, id);
-                    }
-                    if (orders.flagRefundIfPaid(id)) {
-                        orders.addEvent(id, "REFUND_REQUIRED", null, null, me.id(), me.role().name(), "{}");
-                        log.warn("Order {} cancelled after payment; flagged REFUND_REQUIRED", id);
-                    }
-                }
-                default -> {
-                }
+            // dispatch enqueues/cancels jobs and offers and releases rider slots; tracking
+            // updates Redis and SSE after commit
+            events.publishEvent(new OrderEvents.StatusChanged(id, from, target, riderId));
+            if (target == OrderStatus.CANCELLED && orders.flagRefundIfPaid(id)) {
+                orders.addEvent(id, "REFUND_REQUIRED", null, null, me.id(), me.role().name(), "{}");
+                log.warn("Order {} cancelled after payment; flagged REFUND_REQUIRED", id);
             }
             Map<String, Object> data = new LinkedHashMap<>();
             if (reason != null && !reason.isBlank()) {
@@ -242,15 +219,8 @@ public class OrderService {
             }
             orders.addEvent(id, "STATUS_CHANGED", from, target, me.id(), me.role().name(), json.write(data));
             log.info("Order {} {} -> {} by {} {}", id, from, target, me.role(), me.id());
-            AfterCommit.run(() -> tracking.statusChanged(id, target, riderId));
             return view(orders.find(id).orElseThrow());
         });
-    }
-
-    private void releaseSlot(UUID riderId, UUID orderId) {
-        if (!riders.releaseSlot(riderId)) {
-            log.error("Capacity counter drift: rider {} had active_orders = 0 when order {} ended", riderId, orderId);
-        }
     }
 
     private void assertOwnsForTransition(CurrentUser me, OrderRow o) {

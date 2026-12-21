@@ -11,8 +11,11 @@ Every one of these comes down to exact SQL and exact transaction boundaries.
 ## Decision
 - Java 21, Spring Boot 4 (Spring MVC with virtual threads), Maven, PostgreSQL 16 + Flyway,
   Redis 7, springdoc at `/docs`, Testcontainers. Docker Compose + Caddy on one VM.
-- A modular monolith with one package per module: `auth`, `common`, `order`, `payment`,
-  `dispatch`, `location`, `tracking`, `eval`, `spike` and (in progress) `support`. The dispatch
+- A modular monolith with one package per module: `auth`, `common`, `rider`, `order`, `payment`,
+  `dispatch`, `location`, `tracking`, `eval`, `spike` and `support`. Dependencies point one way
+  (support → dispatch/payment/location → tracking → order/rider → auth/common). The order module
+  publishes `OrderEvents` and dispatch and tracking listen, so order never calls them;
+  `ArchitectureTest` (ArchUnit) fails the build on any package cycle. The dispatch
   worker runs in the same JVM on scheduler threads, never inside an HTTP request.
 - **JdbcTemplate for all SQL, no JPA.** The safety guarantees are conditional UPDATEs
   (`... WHERE status = 'PENDING' AND expires_at > now()`), `FOR UPDATE SKIP LOCKED`,

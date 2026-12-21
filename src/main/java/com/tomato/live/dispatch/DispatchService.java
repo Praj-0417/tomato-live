@@ -1,5 +1,6 @@
 package com.tomato.live.dispatch;
 
+import com.tomato.live.rider.RiderRepository;
 import com.tomato.live.common.Json;
 import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderRow;

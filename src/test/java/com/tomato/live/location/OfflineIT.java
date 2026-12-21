@@ -1,5 +1,6 @@
 package com.tomato.live.location;
 
+import com.tomato.live.rider.RiderPresence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 

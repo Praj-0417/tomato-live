@@ -53,11 +53,12 @@ flowchart LR
 |---|---|
 | `auth` | Register/login, HS256 JWT (`sub` = user id, `role` claim) via Spring Security's resource server, admin bootstrap from env. `?access_token=` is accepted only on the track route. |
 | `common` | The one error shape `{"error":{"code","message","details","request_id"}}` (`GlobalExceptionHandler`, `LockConflictHandler`), request ids, `IdempotencyService`, `AfterCommit`, OpenAPI config, `Geo`/`LatLng`. |
-| `order` | Idempotent create, read, list, timeline, and the state machine (`OrderTransitions`, compare-and-set in `OrderRepository.transition`). READY enqueues dispatch in the same transaction. |
+| `order` | Idempotent create, read, list, timeline, and the state machine (`OrderTransitions`, compare-and-set in `OrderRepository.transition`). Publishes `OrderEvents` (`Cancelling` before the CAS, `StatusChanged` after it); it never calls dispatch or tracking. |
 | `payment` | Signed webhook: HMAC over raw bytes, tolerance window, dedupe by event id, amount check (ADR 0004). |
-| `dispatch` | `dispatch_jobs` queue, `DispatchWorker` (poll + offer-expiry sweep), `DispatchService` (one job, one transaction), `NearestRiderStrategy`, offers, and the accept transaction (`OfferService`). Rider capacity counters live here too (`RiderRepository`). |
-| `location` | Ping ingestion into Redis (`RiderPresence`), rolling speed, `OfflineSweeper` (60 s silence → offline). |
-| `tracking` | SSE endpoint, the Redis pub/sub → SSE gateway, tracking projections in Redis (`TrackingState`), `EtaCalculator`. |
+| `dispatch` | `dispatch_jobs` queue, `DispatchWorker` (poll + offer-expiry sweep), `DispatchService` (one job, one transaction), `NearestRiderStrategy`, offers, and the accept transaction (`OfferService`). `OrderLifecycleListener` reacts to order events in the same transaction: READY enqueues a job; CANCELLED/DELIVERED cancel offers and release the rider slot. |
+| `rider` | Rider state shared by several modules: `RiderRepository` (capacity counter, online flag) and `RiderPresence` (Redis GEO, last-seen ZSET, location hash). Depends on no feature module. |
+| `location` | Ping ingestion, rolling speed, `OfflineSweeper` (60 s without a location ping → offline, atomic Lua sweep), rebuilds lost tracking projections from Postgres. |
+| `tracking` | SSE endpoint, the Redis pub/sub → SSE gateway, tracking projections in Redis (`TrackingState`), `EtaCalculator`. `OrderTrackingListener` pushes status events after commit. Streams close on DELIVERED/CANCELLED, timeout and shutdown; fan-out runs on fixed per-order stripes. |
 | `eval` | `POST /api/eval/actors` grader hook. The bean exists only when `EVAL_ENABLED=true`. |
 | `spike` | `/spike/db`, `/spike/redis`, `/spike/sse` deployment checks, profile `spike` only. |
 | `support` | AI support (`/api/support/ask`), delay classifier, see below. |
