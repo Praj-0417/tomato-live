@@ -9,6 +9,8 @@ services:
       context: ..
       dockerfile: Dockerfile
     restart: unless-stopped
+    # graceful shutdown: SSE streams are closed first, then requests drain (Spring waits up to 30 s)
+    stop_grace_period: 40s
     depends_on:
       postgres:
         condition: service_healthy

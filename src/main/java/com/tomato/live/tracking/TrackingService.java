@@ -36,7 +36,7 @@ public class TrackingService {
     public SseEmitter subscribe(CurrentUser me, UUID orderId) {
         OrderRow o = orders.find(orderId).orElseThrow(() -> ApiException.notFound("Order"));
         orderService.assertCanView(me, o);
-        return gateway.open(orderId, snapshot(o));
+        return gateway.open(orderId, () -> snapshot(orders.find(orderId).orElse(o)));
     }
 
     public Map<String, Object> snapshot(OrderRow o) {

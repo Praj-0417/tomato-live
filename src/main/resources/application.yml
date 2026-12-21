@@ -66,6 +66,8 @@ app:
     global-per-minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE:3000}
   tracking:
     city-speed-kmh: ${CITY_SPEED_KMH:20}
+    stream-timeout: ${TRACKING_STREAM_TIMEOUT:30m}   # EventSource reconnects by itself
+    fanout-threads: ${TRACKING_FANOUT_THREADS:4}
 
 springdoc:
   swagger-ui:
