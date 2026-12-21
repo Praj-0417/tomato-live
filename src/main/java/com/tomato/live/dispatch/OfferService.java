@@ -15,6 +15,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -92,7 +93,13 @@ public class OfferService {
     }
 
     private Map<String, Object> acceptInTx(UUID riderId, UUID offerId) {
-        UUID orderId = offers.acceptIfLive(offerId, riderId).orElse(null);
+        UUID orderId;
+        try {
+            orderId = offers.acceptIfLive(offerId, riderId).orElse(null);
+        } catch (DuplicateKeyException e) {
+            // offers_one_accepted_per_order: another rider's offer for this order is already ACCEPTED
+            throw ApiException.conflict("ORDER_ALREADY_ASSIGNED", "This order is no longer available");
+        }
         if (orderId == null) {
             throw explainOfferFailure(riderId, offerId);
         }
