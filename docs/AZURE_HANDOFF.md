@@ -32,7 +32,10 @@ For the person setting up the production VM. The stack is Docker Compose: `app` 
 sudo -iu deploy
 git clone https://github.com/<owner>/<repo>.git /opt/tomato
 ```
-The repo is public, so HTTPS needs no credentials. The deploy workflow runs `git pull --ff-only` here.
+Cloning is optional and only for a manual first run. The deploy workflow does not use git on the
+VM: it copies `deploy/`, `scripts/` and `.env.example` into `/opt/tomato` and ships a ready-built
+image, so the VM never needs credentials for the repo (useful while it is still private). Without
+a clone, run the workflow once (section 5) and create `.env` afterwards.
 
 ## 3. Create `/opt/tomato/.env`
 
@@ -79,8 +82,10 @@ and 443 are open. Flyway creates the schema on the app's first start.
 ## 5. GitHub Actions deploy
 
 `.github/workflows/deploy.yml` runs after **CI** succeeds on `main`, or by hand with
-"Run workflow". It connects over SSH, runs `git pull --ff-only` and `up -d --build`, waits up
-to 5 minutes for `/actuator/health` to report UP, runs `scripts/warmup.sh`, then prunes old images.
+"Run workflow". It builds the Docker image on GitHub's runner, streams it to the VM with
+`docker save | ssh docker load`, copies the compose/Caddy/script files, runs `up -d --no-build`
+with the new image tag, waits up to 5 minutes for `/actuator/health` to report UP, runs
+`scripts/warmup.sh`, then prunes old images. Until `SSH_HOST` is set the job skips itself.
 
 Generate a key on your own machine, not on the VM:
 ```bash
@@ -95,6 +100,7 @@ variables → Actions:
 | `SSH_HOST` | `APP_DOMAIN` or the VM's public IP |
 | `SSH_USER` | `deploy` |
 | `SSH_KEY` | The full **private** key file `tomato_deploy`, including the BEGIN/END lines |
+| `SSH_KNOWN_HOSTS` | Optional but recommended: output of `ssh-keyscan -H <host>` run once from your machine. Pins the VM's host key; without it the workflow trusts whatever key answers. |
 
 ## 6. Nightly backups
 
@@ -147,8 +153,8 @@ Caddyfile still has `flush_interval -1` and no `encode`. Afterwards set the prof
 - Compose sets no memory limit on the app container, so `MaxRAMPercentage=50` sizes the heap
   against the VM's RAM: up to ~2 GB, plus a few hundred MB outside the heap. Postgres on its
   defaults, Redis (a few hundred bytes per rider) and Caddy together need a few hundred MB more.
-- The peak is the deploy: `up -d --build` runs the Maven build on the VM while the old app is
-  still up. Add 2 GB of swap:
+- CI builds the image, so a deploy only loads it and restarts the container. A manual
+  `up -d --build` on the VM runs the Maven build there and is the memory peak; add 2 GB of swap:
   ```bash
   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab

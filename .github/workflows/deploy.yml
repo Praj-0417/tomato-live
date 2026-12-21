@@ -1,6 +1,11 @@
 name: Deploy
 
-# Runs after CI succeeds on main. The VM pulls and rebuilds; secrets never leave GitHub.
+# Runs after CI succeeds on main. The image is built here on GitHub's runner, not on the
+# 2 vCPU / 4 GB VM, and copied over SSH (docker save | docker load), so the VM needs no
+# Maven, no JDK build and no access to this repository. Secrets never leave GitHub.
+#
+# Repository secrets: SSH_HOST, SSH_USER, SSH_KEY (private key), and optionally
+# SSH_KNOWN_HOSTS (output of `ssh-keyscan -H <host>`; pins the host key).
 on:
   workflow_run:
     workflows: ["CI"]
@@ -16,29 +21,62 @@ jobs:
   deploy:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
     steps:
+      - name: Skip when the VM is not configured yet
+        id: gate
+        run: |
+          if [ -z "$SSH_HOST" ]; then
+            echo "SSH_HOST secret not set; skipping deploy."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Build image
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          TAG="tomato-app:${GITHUB_SHA::12}"
+          docker build -t "$TAG" -t tomato-app:latest .
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
       - name: Configure SSH
+        if: steps.gate.outputs.skip != 'true'
         env:
           SSH_KEY: ${{ secrets.SSH_KEY }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::SSH_KNOWN_HOSTS not set; trusting the host key on first use"
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          fi
 
-      - name: Pull, rebuild, wait for health, warm up
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
+      - name: Ship image and deploy files
+        if: steps.gate.outputs.skip != 'true'
         run: |
-          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          SSH="ssh -i $HOME/.ssh/id_deploy $SSH_USER@$SSH_HOST"
+          docker save "$TAG" tomato-app:latest | gzip -1 | $SSH 'gunzip | docker load'
+          tar czf - deploy scripts .env.example | $SSH 'mkdir -p /opt/tomato && tar xzf - -C /opt/tomato'
+
+      - name: Restart, wait for health, warm up
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "APP_IMAGE=$TAG bash -s" <<'REMOTE'
           set -euo pipefail
           cd /opt/tomato
-          git pull --ff-only
           COMPOSE="docker compose -f deploy/docker-compose.prod.yml --env-file .env"
-          $COMPOSE up -d --build
+          $COMPOSE up -d --no-build
           for i in $(seq 1 60); do
             if $COMPOSE exec -T app curl -fsS http://localhost:8080/actuator/health | grep -q '"status":"UP"'; then
               echo "app is UP after $((i * 5))s"; break
