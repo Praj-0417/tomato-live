@@ -1,0 +1,159 @@
+# Azure VM hand-off
+
+For the person setting up the production VM. The stack is Docker Compose: `app` (Spring Boot),
+`postgres` (16), `redis` (7) and `caddy` (auto HTTPS). Only Caddy publishes ports. Files:
+`deploy/docker-compose.prod.yml`, `deploy/Caddyfile`, `deploy/backup.sh`,
+`.github/workflows/deploy.yml`, `.env.example`.
+
+## 1. Prerequisites
+
+- An Ubuntu LTS VM with **4 GB RAM** (see §9 on memory) and a public IP.
+- **DNS label.** On the VM's public IP resource, go to Configuration → DNS name label. That gives
+  `<label>.<region>.cloudapp.azure.com`, which becomes `APP_DOMAIN`.
+- **NSG inbound rules:** allow **80/tcp** and **443/tcp** from Any. Caddy needs 80 for the
+  Let's Encrypt challenge and the HTTP→HTTPS redirect. Also allow **22/tcp**, because the
+  GitHub Actions deploy job connects over SSH from GitHub-hosted runners. Use key-only SSH.
+- **Docker Engine + the compose plugin**, and git:
+  ```bash
+  curl -fsSL https://get.docker.com | sudo sh   # or follow docs.docker.com/engine/install/ubuntu
+  sudo apt-get install -y git
+  docker compose version                        # must print v2.x
+  ```
+- **A deploy user in the docker group** that owns `/opt/tomato`:
+  ```bash
+  sudo adduser --disabled-password --gecos "" deploy
+  sudo usermod -aG docker deploy
+  sudo mkdir -p /opt/tomato && sudo chown deploy:deploy /opt/tomato
+  ```
+
+## 2. Clone
+
+```bash
+sudo -iu deploy
+git clone https://github.com/<owner>/<repo>.git /opt/tomato
+```
+The repo is public, so HTTPS needs no credentials. The deploy workflow runs `git pull --ff-only` here.
+
+## 3. Create `/opt/tomato/.env`
+
+```bash
+cd /opt/tomato && cp .env.example .env && chmod 600 .env
+```
+`.env` is git-ignored and Docker-ignored, so never commit it. Set every variable:
+
+| Variable | Value | How to generate / notes |
+|---|---|---|
+| `APP_DOMAIN` | `<label>.<region>.cloudapp.azure.com` | The DNS label from §1. Required. |
+| `POSTGRES_DB` | `tomato` | |
+| `POSTGRES_USER` | `tomato` | |
+| `POSTGRES_PASSWORD` | random | `openssl rand -hex 24`. Required. Applied only when the `pgdata` volume is first created; changing it later needs `ALTER USER`. |
+| `JWT_SECRET` | random, ≥ 32 bytes | `openssl rand -hex 32`. Required. The app refuses to start if it is shorter or still contains `change-me`. |
+| `ADMIN_EMAIL` | optional | Bootstrap admin, created once at startup if both admin fields are set. |
+| `ADMIN_PASSWORD` | optional | `openssl rand -hex 16`. Must not contain `change-me`. |
+| `PAYMENT_WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | **Exactly this value.** The graders sign webhooks with it. Required. |
+| `PAYMENT_REJECT_REPLAYS` | `true` | Replays get 409 `DUPLICATE_EVENT`; `false` returns 200 `duplicate: true` (ADR 0004). |
+| `EVAL_ENABLED` | `true` | Turns on `POST /api/eval/actors`, which the graders need on the live link. |
+| `AZURE_OPENAI_ENDPOINT` | optional | From the Azure OpenAI resource, e.g. `https://<name>.openai.azure.com`. |
+| `AZURE_OPENAI_API_KEY` | optional | Key 1 of that resource. |
+| `AZURE_OPENAI_DEPLOYMENT` | optional | Your model deployment name. If any of the AI values are empty, support uses its deterministic fallback. |
+| `AZURE_OPENAI_API_VERSION` | `2024-10-21` | |
+| `SPRING_PROFILES_ACTIVE` | `prod` | `prod,spike` turns on the `/spike/*` checks (§8). |
+| `JAVA_OPTS` | `-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError` | See §9. |
+
+The compose file passes only these variables to the app. Other settings in
+`application.yml` (e.g. `PAYMENT_WEBHOOK_TOLERANCE_SECONDS`, `DB_POOL_SIZE`, `CITY_SPEED_KMH`)
+keep their defaults unless you also add them to `deploy/docker-compose.prod.yml`.
+
+## 4. First start
+
+```bash
+cd /opt/tomato
+alias dc='docker compose -f deploy/docker-compose.prod.yml --env-file .env'
+dc up -d --build        # first build downloads Maven dependencies: a few minutes
+dc ps                   # app should become "healthy"
+dc logs -f app caddy    # Caddy logs the certificate it obtains for APP_DOMAIN
+```
+Caddy obtains the TLS certificate by itself once `APP_DOMAIN` resolves to the VM and ports 80
+and 443 are open. Flyway creates the schema on the app's first start.
+
+## 5. GitHub Actions deploy
+
+`.github/workflows/deploy.yml` runs after **CI** succeeds on `main`, or by hand with
+"Run workflow". It connects over SSH, runs `git pull --ff-only` and `up -d --build`, waits up
+to 5 minutes for `/actuator/health` to report UP, runs `scripts/warmup.sh`, then prunes old images.
+
+Generate a key on your own machine, not on the VM:
+```bash
+ssh-keygen -t ed25519 -N "" -C tomato-deploy -f tomato_deploy
+```
+Append `tomato_deploy.pub` to `/home/deploy/.ssh/authorized_keys` on the VM (`.ssh` mode 700,
+the file mode 600). Then add these repository secrets under Settings → Secrets and
+variables → Actions:
+
+| Secret | Value |
+|---|---|
+| `SSH_HOST` | `APP_DOMAIN` or the VM's public IP |
+| `SSH_USER` | `deploy` |
+| `SSH_KEY` | The full **private** key file `tomato_deploy`, including the BEGIN/END lines |
+
+## 6. Nightly backups
+
+```bash
+mkdir -p /opt/tomato/backups     # the cron redirect below needs it to exist
+crontab -e                       # as deploy, add:
+15 2 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
+```
+`backup.sh` writes a gzipped `pg_dump` and keeps the newest 7. Run it once by hand to test it.
+To restore into an **empty** database:
+```bash
+gunzip -c backups/tomato-<stamp>.sql.gz | dc exec -T postgres psql -U tomato -d tomato
+```
+The backups sit on the same disk as the database. Copy them off the VM (e.g. to Blob Storage)
+if you need real disaster recovery.
+
+## 7. Uptime monitoring
+
+Create an UptimeRobot HTTP(S) monitor on `https://<APP_DOMAIN>/actuator/health` (5-minute interval).
+The health check includes Postgres and Redis, so it returns 503 DOWN if either is down.
+The live link must stay up until 31 Jan.
+
+## 8. Verify
+
+```bash
+D=https://<APP_DOMAIN>
+curl -fsS $D/actuator/health                                    # {"status":"UP",...}
+curl -fsSL -o /dev/null -w '%{http_code}\n' $D/docs             # 200 (Swagger UI)
+curl -fsS $D/v3/api-docs | head -c 200                          # OpenAPI JSON
+curl -s -X POST $D/api/payments/webhook -H 'Content-Type: application/json' -d '{}'
+                                                                # 401 INVALID_SIGNATURE
+curl -fsS -X POST $D/api/eval/actors -H 'Content-Type: application/json' \
+  -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+                                                                # ids + tokens (creates test rows)
+```
+
+**Spike checks.** These prove that Postgres, Redis GEO and SSE through Caddy work on this VM.
+Set `SPRING_PROFILES_ACTIVE=prod,spike` in `.env`, then run `dc up -d` (this recreates the app), then:
+```bash
+curl -fsS $D/spike/db       # Postgres version + now()
+curl -fsS $D/spike/redis    # GEOSEARCH result with distances
+curl -N   $D/spike/sse      # one "tick" event every 5 s for 60 s
+```
+If the ticks arrive in bursts instead of every 5 s, something is buffering: check that the
+Caddyfile still has `flush_interval -1` and no `encode`. Afterwards set the profile back to
+`prod` and run `dc up -d`. The spike profile also logs a line every 2 s.
+
+## 9. Memory on a 4 GB VM
+
+- Compose sets no memory limit on the app container, so `MaxRAMPercentage=50` sizes the heap
+  against the VM's RAM: up to ~2 GB, plus a few hundred MB outside the heap. Postgres on its
+  defaults, Redis (a few hundred bytes per rider) and Caddy together need a few hundred MB more.
+- The peak is the deploy: `up -d --build` runs the Maven build on the VM while the old app is
+  still up. Add 2 GB of swap:
+  ```bash
+  sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+  ```
+- If the kernel still kills processes for lack of memory, lower `JAVA_OPTS` to
+  `-XX:MaxRAMPercentage=40` and watch `docker stats`. On a heap OOM,
+  `-XX:+ExitOnOutOfMemoryError` makes the JVM exit and `restart: unless-stopped` brings it back.
+- Container logs are capped by compose (app 5 × 20 MB, others 3 × 10 MB).
