@@ -39,7 +39,7 @@ public class DispatchWorker {
         try {
             claimed = tx.execute(s -> jobs.claimDue(props.batchSize(), props.leaseSeconds()));
         } catch (RuntimeException e) {
-            log.warn("Could not claim dispatch jobs: {}", e.toString());
+            log.warn("Could not claim dispatch jobs", e);
             return;
         }
         if (claimed == null) {
@@ -49,7 +49,7 @@ public class DispatchWorker {
             try {
                 dispatch.process(job);
             } catch (RuntimeException e) {
-                log.warn("Dispatch job {} failed: {}", job.id(), e.toString());
+                log.warn("Dispatch job {} for order {} failed", job.id(), job.orderId(), e);
                 try {
                     jobs.rescheduleInSeconds(job.id(), props.retryDelaySeconds(), truncate(e.toString()));
                 } catch (RuntimeException ignored) {
@@ -71,7 +71,7 @@ public class DispatchWorker {
                 orderIds.forEach(jobs::wakeNow);
             }
         } catch (RuntimeException e) {
-            log.warn("Offer expiry sweep failed: {}", e.toString());
+            log.warn("Offer expiry sweep failed", e);
         }
     }
 

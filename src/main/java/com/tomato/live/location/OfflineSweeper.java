@@ -1,7 +1,8 @@
 package com.tomato.live.location;
 
 import com.tomato.live.dispatch.RiderRepository;
-import java.util.Set;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -11,9 +12,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Marks riders silent for more than 60 s offline: one ZRANGEBYSCORE on the last-seen
- * ZSET finds them, they leave the GEO set (so dispatch stops seeing them) and one
- * batched UPDATE flips their status in Postgres. Idempotent, so running it on every
+ * Marks riders whose last location ping is more than 60 s old offline. One Lua script
+ * finds them on the last-seen ZSET and removes them from it and from the GEO set (so
+ * dispatch stops seeing them), then one batched UPDATE flips their status in Postgres.
+ * Only location pings count as "not silent"; polling offers does not (ADR 0007). Idempotent, so running it on every
  * instance is harmless. Dispatch also re-checks last-seen itself, so a rider is never
  * offered work in the gap between two sweeps.
  */
@@ -21,6 +23,8 @@ import org.springframework.stereotype.Component;
 public class OfflineSweeper {
 
     private static final Logger log = LoggerFactory.getLogger(OfflineSweeper.class);
+
+    private static final int BATCH = 500;
 
     private final RiderPresence presence;
     private final RiderRepository riders;
@@ -37,20 +41,19 @@ public class OfflineSweeper {
     public void sweep() {
         try {
             int total = 0;
-            Set<String> silent;
+            List<String> silent;
             do {
-                silent = presence.silentSince(System.currentTimeMillis() - offlineAfterMillis, 500);
-                if (silent == null || silent.isEmpty()) {
-                    break;
+                Instant sweptAt = Instant.now();
+                silent = presence.removeSilent(sweptAt.toEpochMilli() - offlineAfterMillis, BATCH);
+                if (!silent.isEmpty()) {
+                    total += riders.markOffline(silent.stream().map(UUID::fromString).collect(Collectors.toSet()), sweptAt);
                 }
-                presence.removeOnline(silent);
-                total += riders.markOffline(silent.stream().map(UUID::fromString).collect(Collectors.toSet()));
-            } while (silent.size() == 500);
+            } while (silent.size() == BATCH);
             if (total > 0) {
                 log.info("Marked {} silent riders offline", total);
             }
         } catch (RuntimeException e) {
-            log.warn("Offline sweep failed: {}", e.toString());
+            log.warn("Offline sweep failed", e);
         }
     }
 }

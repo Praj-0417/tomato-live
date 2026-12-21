@@ -122,6 +122,32 @@ public class TestApi {
         return id;
     }
 
+    public Res ping(Actor rider, double lat, double lng) {
+        return post("/api/riders/" + rider.id() + "/location", Map.of("lat", lat, "lng", lng), rider.token());
+    }
+
+    /** Waits (Awaitility, up to 10 s) for a live offer for this order and returns its id. */
+    public String awaitOffer(Actor rider, String orderId) {
+        return org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10))
+                .pollInterval(java.time.Duration.ofMillis(50))
+                .until(() -> {
+                    for (JsonNode o : get("/api/riders/" + rider.id() + "/offers", rider.token()).body().get("offers")) {
+                        if (orderId.equals(o.get("order_id").asString())) {
+                            return o.get("offer_id").asString();
+                        }
+                    }
+                    return null;
+                }, java.util.Objects::nonNull);
+    }
+
+    public Res accept(Actor rider, String offerId) {
+        return post("/api/riders/" + rider.id() + "/offers/" + offerId + "/accept", null, rider.token());
+    }
+
+    public Res reject(Actor rider, String offerId) {
+        return post("/api/riders/" + rider.id() + "/offers/" + offerId + "/reject", null, rider.token());
+    }
+
     public static Res expect(Res r, int status) {
         if (r.status() != status) {
             throw new AssertionError("expected " + status + " got " + r);

@@ -34,7 +34,7 @@ public final class AfterCommit {
         try {
             action.run();
         } catch (RuntimeException e) {
-            log.warn("After-commit side effect failed: {}", e.toString());
+            log.error("After-commit side effect failed", e);
         }
     }
 }

@@ -28,7 +28,13 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ApiException.class)
-    ResponseEntity<ErrorResponse> api(ApiException e) {
+    ResponseEntity<ErrorResponse> api(ApiException e, jakarta.servlet.http.HttpServletRequest req) {
+        int status = e.status().value();
+        if (status == 401 || status == 403) {
+            log.warn("{} {} {} -> {} {}", req.getMethod(), req.getRequestURI(), e.getMessage(), status, e.code());
+        } else if (log.isDebugEnabled()) {
+            log.debug("{} {} -> {} {}", req.getMethod(), req.getRequestURI(), status, e.code());
+        }
         return ResponseEntity.status(e.status()).body(ErrorResponse.of(e.code(), e.getMessage(), e.details()));
     }
 

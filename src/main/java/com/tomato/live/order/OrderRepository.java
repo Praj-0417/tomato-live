@@ -87,11 +87,23 @@ public class OrderRepository {
         return rows.stream().findFirst();
     }
 
+    /** A cancelled order that was already paid owes the customer a refund. @return true if flagged */
+    public boolean flagRefundIfPaid(UUID id) {
+        return jdbc.update("UPDATE orders SET payment_status = 'REFUND_REQUIRED', updated_at = now() "
+                + "WHERE id = ? AND status = 'CANCELLED' AND payment_status = 'PAID'", id) == 1;
+    }
+
     /** The order guard of the accept transaction. 0 rows = already assigned or no longer READY. */
     public int assignRider(UUID orderId, UUID riderId) {
         return jdbc.update("""
                 UPDATE orders SET rider_id = ?, assigned_at = now(), updated_at = now()
                 WHERE id = ? AND rider_id IS NULL AND status = 'READY'""", riderId, orderId);
+    }
+
+    /** Orders a rider is currently carrying (uses orders_rider_active_idx). */
+    public List<OrderRow> findActiveForRider(UUID riderId) {
+        return jdbc.query(SELECT + " WHERE o.rider_id = ? AND o.status IN ('READY', 'PICKED_UP')",
+                OrderRepository::map, riderId);
     }
 
     /** Non-terminal orders, oldest first (ops delay view). */

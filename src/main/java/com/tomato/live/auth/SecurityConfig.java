@@ -73,23 +73,26 @@ public class SecurityConfig {
                 .oauth2ResourceServer(o -> o
                         .bearerTokenResolver(tokenResolver)
                         .jwt(j -> j.jwtAuthenticationConverter(roleConverter()))
-                        .authenticationEntryPoint((req, res, ex) -> write(res, mapper, 401, "UNAUTHORIZED",
+                        .authenticationEntryPoint((req, res, ex) -> write(req, res, mapper, 401, "UNAUTHORIZED",
                                 "Missing, invalid or expired bearer token"))
-                        .accessDeniedHandler((req, res, ex) -> write(res, mapper, 403, "FORBIDDEN",
+                        .accessDeniedHandler((req, res, ex) -> write(req, res, mapper, 403, "FORBIDDEN",
                                 "Your role cannot perform this action")))
                 .exceptionHandling(e -> e
-                        .authenticationEntryPoint((req, res, ex) -> write(res, mapper, 401, "UNAUTHORIZED",
+                        .authenticationEntryPoint((req, res, ex) -> write(req, res, mapper, 401, "UNAUTHORIZED",
                                 "Missing, invalid or expired bearer token"))
-                        .accessDeniedHandler((req, res, ex) -> write(res, mapper, 403, "FORBIDDEN",
+                        .accessDeniedHandler((req, res, ex) -> write(req, res, mapper, 403, "FORBIDDEN",
                                 "Your role cannot perform this action")));
         return http.build();
     }
 
-    private static void write(jakarta.servlet.http.HttpServletResponse res, JsonMapper mapper, int status, String code,
-                              String message) throws java.io.IOException {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SecurityConfig.class);
+
+    private static void write(jakarta.servlet.http.HttpServletRequest req, jakarta.servlet.http.HttpServletResponse res,
+                              JsonMapper mapper, int status, String code, String message) throws java.io.IOException {
         if (res.isCommitted()) {
             return;
         }
+        log.warn("{} {} -> {} {}", req.getMethod(), req.getRequestURI(), status, code);
         res.setStatus(status);
         res.setContentType(MediaType.APPLICATION_JSON_VALUE);
         res.getWriter().write(mapper.writeValueAsString(ErrorResponse.of(code, message, Map.of())));

@@ -24,12 +24,14 @@ public class AuthService {
 
     private final UserRepository users;
     private final PasswordEncoder passwords;
+    private final String dummyHash;
     private final TokenService tokens;
     private final AuthProperties props;
 
     public AuthService(UserRepository users, PasswordEncoder passwords, TokenService tokens, AuthProperties props) {
         this.users = users;
         this.passwords = passwords;
+        this.dummyHash = passwords.encode("timing-equaliser-" + UUID.randomUUID());
         this.tokens = tokens;
         this.props = props;
     }
@@ -57,8 +59,12 @@ public class AuthService {
     }
 
     public TokenResponse login(LoginRequest req) {
-        var user = users.findByEmail(req.email().trim().toLowerCase(Locale.ROOT))
-                .filter(u -> u.passwordHash() != null && passwords.matches(req.password(), u.passwordHash()))
+        var found = users.findByEmail(req.email().trim().toLowerCase(Locale.ROOT));
+        // Always run one bcrypt check, even for an unknown email, so response time does not
+        // reveal which emails are registered.
+        String hash = found.map(u -> u.passwordHash()).filter(h -> h != null).orElse(dummyHash);
+        boolean ok = passwords.matches(req.password(), hash) && found.isPresent() && found.get().passwordHash() != null;
+        var user = found.filter(u -> ok)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Wrong email or password"));
         return new TokenResponse(user.id(), user.role().name(), tokens.issue(user.id(), user.role()));
     }
@@ -76,7 +82,7 @@ public class AuthService {
         }
         try {
             users.insertUser(UUID.randomUUID(), Role.ADMIN, "Admin", email, passwords.encode(props.adminPassword()), null, null);
-            log.info("Bootstrapped admin account {}", email);
+            log.info("Bootstrapped the admin account from ADMIN_EMAIL");
         } catch (DuplicateKeyException ignored) {
             // another instance created it first
         }

@@ -22,6 +22,19 @@ class OrderTotalTest {
     }
 
     @Test
+    void totalLowerThanPricedItemsIsRejected() {
+        var req = new CreateOrderRequest(r, List.of(new Item("Biryani", null, new BigDecimal("900"), 3)), BigDecimal.ONE, null);
+        assertThatThrownBy(() -> OrderService.resolveTotal(req))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("TOTAL_MISMATCH"));
+    }
+
+    @Test
+    void totalMayAddFeesOnTopOfItems() {
+        var req = new CreateOrderRequest(r, List.of(new Item("a", null, new BigDecimal("200"), 2)), new BigDecimal("449"), null);
+        assertThat(OrderService.resolveTotal(req)).isEqualByComparingTo("449.00");
+    }
+
+    @Test
     void otherwiseSumOfItems() {
         var req = new CreateOrderRequest(r, List.of(new Item("a", null, new BigDecimal("10.25"), 2),
                 new Item("b", null, new BigDecimal("5"), null)), null, null);

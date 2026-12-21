@@ -89,6 +89,7 @@ public class OfferService {
         } finally {
             MDC.remove("rider_id");
             MDC.remove("offer_id");
+            MDC.remove("order_id");
         }
     }
 
@@ -120,7 +121,7 @@ public class OfferService {
                 json.write(Map.of("offer_id", offerId)));
         OrderRow order = orders.find(orderId).orElseThrow();
         AfterCommit.run(() -> tracking.riderAssigned(order, riderId));
-        log.info("Offer accepted");
+        log.info("Offer {} accepted: order {} assigned to rider {}", offerId, orderId, riderId);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("offer_id", offerId);
         body.put("order_id", orderId);

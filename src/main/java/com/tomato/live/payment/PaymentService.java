@@ -7,9 +7,12 @@ import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderRow;
 import com.tomato.live.tracking.TrackingState;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -29,6 +32,8 @@ import tools.jackson.databind.JsonNode;
 public class PaymentService {
 
     public static final String SUCCEEDED = "payment.succeeded";
+
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     private final WebhookSignatureVerifier verifier;
     private final JdbcTemplate jdbc;
@@ -51,9 +56,25 @@ public class PaymentService {
         this.tracking = tracking;
     }
 
+    /**
+     * Verifies, dedupes and applies one webhook. Every rejection is logged at WARN with its
+     * code and event id (never the body or the signature) so ops can see forged, stale,
+     * replayed or mismatched webhooks.
+     */
     public Map<String, Object> handle(String signatureHeader, byte[] rawBody) {
+        String[] eventId = {null};
+        try {
+            return process(signatureHeader, rawBody, eventId);
+        } catch (ApiException e) {
+            log.warn("Payment webhook rejected: {} {} event_id={}", e.status().value(), e.code(), eventId[0]);
+            throw e;
+        }
+    }
+
+    private Map<String, Object> process(String signatureHeader, byte[] rawBody, String[] eventId) {
         verifier.verify(signatureHeader, rawBody); // 401 before we even parse
-        Event event = parse(new String(rawBody, java.nio.charset.StandardCharsets.UTF_8));
+        Event event = parse(new String(rawBody, StandardCharsets.UTF_8));
+        eventId[0] = event.id();
         if (!SUCCEEDED.equals(event.type())) {
             return response(event.id(), false, "ignored", "Event type " + event.type() + " is not handled");
         }
@@ -76,15 +97,29 @@ public class PaymentService {
                         "Paid amount does not match the order total",
                         Map.of("expected", order.total(), "received", event.amount()));
             }
-            int updated = jdbc.update("""
-                    UPDATE orders SET payment_status = 'PAID', updated_at = now()
-                    WHERE id = ? AND payment_status = 'PENDING'""", event.orderId());
-            if (updated == 1) {
+            // The row lock taken by this UPDATE serialises it with a concurrent cancel's CAS.
+            String newStatus = jdbc.query("""
+                    UPDATE orders
+                    SET payment_status = CASE WHEN status = 'CANCELLED' THEN 'REFUND_REQUIRED' ELSE 'PAID' END,
+                        updated_at = now()
+                    WHERE id = ? AND payment_status = 'PENDING'
+                    RETURNING payment_status""", (rs, i) -> rs.getString(1), event.orderId())
+                    .stream().findFirst().orElse(null);
+            if ("PAID".equals(newStatus)) {
                 orders.addEvent(event.orderId(), "PAYMENT_SUCCEEDED", null, null, null, "PAYMENT_PROVIDER",
                         json.write(Map.of("event_id", event.id(), "amount", event.amount())));
                 AfterCommit.run(() -> tracking.publish(event.orderId(),
                         Map.of("type", "payment", "order_id", event.orderId(), "payment_status", "PAID")));
+                log.info("Payment {} processed for order {} amount {}", event.id(), event.orderId(), event.amount());
                 return response(event.id(), false, "processed", "Order marked as paid");
+            }
+            if ("REFUND_REQUIRED".equals(newStatus)) {
+                orders.addEvent(event.orderId(), "PAYMENT_ON_CANCELLED_ORDER", null, null, null, "PAYMENT_PROVIDER",
+                        json.write(Map.of("event_id", event.id(), "amount", event.amount())));
+                log.warn("Payment {} of {} arrived for CANCELLED order {}; flagged REFUND_REQUIRED",
+                        event.id(), event.amount(), event.orderId());
+                return response(event.id(), false, "refund_required",
+                        "Order was cancelled; payment recorded and flagged for refund");
             }
             // a different event id for an order that is already paid: record, change nothing
             return response(event.id(), false, "already_paid", "Order was already paid");

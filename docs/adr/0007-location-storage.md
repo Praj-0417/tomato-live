@@ -41,7 +41,16 @@ Speed: the client's `speed_mps`, else distance/time since the last ping; EMA α 
 
 ## Addendum: what counts as "silent"
 
-A rider app that polls `GET /api/riders/{id}/offers` or accepts an offer is clearly alive, so
-those calls refresh last-seen at the rider's last known position (`LocationService.heartbeat`).
-Only riders that have sent at least one position can become visible this way. "Silent for 60 s"
-therefore means no request at all from the rider's app for 60 s.
+Only a **location ping** counts as a sign of life. An earlier version also refreshed last-seen
+when the rider app polled offers or accepted one, at the last known position. The review showed
+the flaw: a rider whose GPS died but whose app kept polling was put back into the GEO set at a
+stale position after every sweep and kept getting orders from a place they had left. So
+"silent for 60 s" now means no position for 60 s, which is also what the brief says.
+
+The sweep is one Lua script (`ZRANGEBYSCORE` + `ZREM` on both keys), so a ping that lands
+between "find silent riders" and "remove them" can never wipe a live rider. The Postgres flip to
+OFFLINE is guarded by `status_at < sweep time`, and coming back online always bumps `status_at`,
+so a ping that races the sweep leaves the row ONLINE.
+
+Eval riders get a fresh position when they are created, so they are dispatchable for 60 s; after
+that they need pings like any rider.

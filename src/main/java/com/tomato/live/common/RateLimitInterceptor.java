@@ -81,12 +81,13 @@ public class RateLimitInterceptor implements HandlerInterceptor, WebMvcConfigure
         try {
             d = limiter.hit(key, limit, MINUTE);
         } catch (RuntimeException e) {
-            log.warn("Rate limiter unavailable, allowing request: {}", e.toString());
+            log.warn("Rate limiter unavailable, allowing request", e);
             return true;
         }
         res.setHeader("X-RateLimit-Limit", Integer.toString(limit));
         res.setHeader("X-RateLimit-Remaining", Long.toString(d.remaining()));
         if (!d.allowed()) {
+            log.debug("Rate limited {} {} (retry after {} s)", req.getMethod(), req.getRequestURI(), d.retryAfterSeconds());
             res.setHeader("Retry-After", Long.toString(d.retryAfterSeconds()));
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many requests; slow down",
                     Map.of("limit_per_minute", limit, "retry_after_seconds", d.retryAfterSeconds()));

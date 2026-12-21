@@ -10,7 +10,10 @@ priced items, unpriced item ids, or no delivery point at all. A 400 on any of th
 ## Decision
 Lenient body (`OrderDtos.CreateOrderRequest`, `OrderService.resolveTotal` / `insertOrder`):
 - `restaurant_id` is required (aliases `restaurantId`, `restaurant`). An unknown id → 404 `RESTAURANT_NOT_FOUND`.
-- **Total:** if `total` (alias `amount`) is sent, it wins. Otherwise the total is the sum of
+- **Total:** the server decides what is paid. Items that carry a `price` set a floor: a sent
+  `total` (alias `amount`) may be higher (delivery fee, tax, tip) but a lower one is rejected with
+  422 `TOTAL_MISMATCH`, so a customer cannot send `total: 1` for a ₹2,700 basket and have the
+  payment webhook check the amount against that number. Without a total, the total is the sum of
   `price × quantity` over the items. An item with no price counts at `DEFAULT_ITEM_PRICE`
   = 100.00, and a missing quantity counts as 1. No total and no items → 400 `VALIDATION_ERROR`.
 - **Delivery:** use `delivery` (aliases `drop`, `dropoff`, `delivery_location`, `deliveryLocation`) if sent.
@@ -35,3 +38,8 @@ Idempotency (`common/IdempotencyService`, table `idempotency_keys`):
   forgetting prices yields 100.00 per item instead of an error.
 - A failed create (unknown restaurant, say) rolls the key back, so the key can be retried.
 - Keys never expire. A cleanup job (e.g. drop rows older than 72 h) is future work.
+
+## Known limit: no menu service
+Item prices still come from the client because the brief has no menu or catalogue. With a
+`menu_items` table the server would price items itself and ignore client prices entirely; the
+floor above is the strongest check possible without one.

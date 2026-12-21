@@ -90,7 +90,7 @@ public class SupportService {
                     return r;
                 }
             } catch (RuntimeException e) {
-                log.warn("LLM support path failed, using deterministic answer: {}", e.toString());
+                log.warn("LLM support path failed, using deterministic answer", e);
             }
         }
         return askRules(me, order, intent, delay, "rules");
@@ -157,7 +157,9 @@ public class SupportService {
                     : "Your food is ready and we are finding a rider for it.";
             case PICKED_UP -> "Your rider has picked up the order and is on the way to you.";
             case DELIVERED -> "Your order has been delivered.";
-            case CANCELLED -> "Your order was cancelled.";
+            case CANCELLED -> "REFUND_REQUIRED".equals(payment)
+                    ? "Your order was cancelled. We received your payment and it has been flagged for a refund."
+                    : "Your order was cancelled.";
         };
     }
 

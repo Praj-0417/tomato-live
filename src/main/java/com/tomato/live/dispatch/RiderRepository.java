@@ -67,16 +67,26 @@ public class RiderRepository {
         return jdbc.update("UPDATE riders SET active_orders = active_orders - 1 WHERE id = ? AND active_orders > 0", id) == 1;
     }
 
+    /**
+     * Called only when Redis saw the rider come back after silence. Always bumps
+     * {@code status_at}, so a sweep that removed the rider just before this ping cannot
+     * flip the row back to OFFLINE afterwards (see {@link #markOffline}).
+     */
     public void markOnline(UUID id) {
-        jdbc.update("UPDATE riders SET status = 'ONLINE', status_at = now() WHERE id = ? AND status <> 'ONLINE'", id);
+        jdbc.update("UPDATE riders SET status = 'ONLINE', status_at = now() WHERE id = ?", id);
     }
 
-    public int markOffline(Collection<UUID> ids) {
+    /**
+     * @param sweptAt when Redis dropped these riders; a rider who came back online after
+     *                that (a ping raced the sweep) keeps its ONLINE row
+     */
+    public int markOffline(Collection<UUID> ids, java.time.Instant sweptAt) {
         if (ids.isEmpty()) {
             return 0;
         }
-        return jdbc.update("UPDATE riders SET status = 'OFFLINE', status_at = now() WHERE id = ANY (?) AND status <> 'OFFLINE'",
-                (Object) ids.toArray(new UUID[0]));
+        return jdbc.update("UPDATE riders SET status = 'OFFLINE', status_at = now() "
+                        + "WHERE id = ANY (?) AND status <> 'OFFLINE' AND status_at < ?",
+                ids.toArray(new UUID[0]), java.sql.Timestamp.from(sweptAt));
     }
 
     public boolean exists(UUID id) {

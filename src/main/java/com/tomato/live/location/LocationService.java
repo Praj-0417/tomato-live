@@ -9,10 +9,16 @@ import com.tomato.live.location.LocationDtos.PingRequest;
 import com.tomato.live.location.LocationDtos.PingResponse;
 import com.tomato.live.tracking.EtaCalculator;
 import com.tomato.live.tracking.TrackingState;
+import com.tomato.live.order.OrderRepository;
+import com.tomato.live.order.OrderRow;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -30,16 +36,20 @@ public class LocationService {
 
     static final double SPEED_EMA_ALPHA = 0.3;
 
+    private static final Logger log = LoggerFactory.getLogger(LocationService.class);
+
     private final RiderPresence presence;
     private final RiderRepository riders;
+    private final OrderRepository orders;
     private final TrackingState tracking;
     private final EtaCalculator eta;
     private final long offlineAfterMillis;
 
-    public LocationService(RiderPresence presence, RiderRepository riders, TrackingState tracking, EtaCalculator eta,
-                           @Value("${app.location.offline-after-seconds:60}") long offlineAfterSeconds) {
+    public LocationService(RiderPresence presence, RiderRepository riders, OrderRepository orders, TrackingState tracking,
+                           EtaCalculator eta, @Value("${app.location.offline-after-seconds:60}") long offlineAfterSeconds) {
         this.presence = presence;
         this.riders = riders;
+        this.orders = orders;
         this.tracking = tracking;
         this.eta = eta;
         this.offlineAfterMillis = offlineAfterSeconds * 1000;
@@ -61,40 +71,45 @@ public class LocationService {
         }
 
         Set<String> carried = tracking.ordersOfRider(riderId);
+        if ((carried == null || carried.isEmpty()) && tracking.reconcileDue(riderId)) {
+            carried = rebuildProjection(riderId);
+        }
+        int published = 0;
         if (carried != null) {
             for (String orderId : carried) {
-                publishLocation(UUID.fromString(orderId), riderId, req.lat(), req.lng(), speed, now);
+                if (publishLocation(UUID.fromString(orderId), riderId, req.lat(), req.lng(), speed, now)) {
+                    published++;
+                }
             }
         }
-        return new PingResponse(riderId, true, speed, carried == null ? 0 : carried.size());
+        return new PingResponse(riderId, true, speed, published);
     }
 
-    /**
-     * Any authenticated call from the rider's app (polling offers, accepting) proves the
-     * rider is not silent, so it refreshes last-seen at the last known position. Riders
-     * that never sent a position stay invisible to dispatch. ADR 0007.
-     */
-    public void heartbeat(UUID riderId) {
-        try {
-            var loc = presence.location(riderId);
-            if (loc.isEmpty()) {
-                return;
-            }
-            long now = System.currentTimeMillis();
-            Double lastSeen = presence.lastSeenMillis(riderId);
-            presence.record(riderId, loc.get().lat(), loc.get().lng(), now, loc.get().speedMps(), loc.get().tsMillis());
-            if (lastSeen == null || now - lastSeen.longValue() > offlineAfterMillis) {
-                riders.markOnline(riderId);
-            }
-        } catch (RuntimeException e) {
-            // a heartbeat must never fail the request it rides on
+    /** The Redis set of carried orders is empty; Postgres is the truth, so check it. */
+    private Set<String> rebuildProjection(UUID riderId) {
+        List<OrderRow> active = orders.findActiveForRider(riderId);
+        if (active.isEmpty()) {
+            return Set.of();
         }
+        active.forEach(tracking::restore);
+        log.error("Tracking projection for rider {} was missing; rebuilt orders {} from Postgres", riderId,
+                active.stream().map(OrderRow::id).toList());
+        return active.stream().map(o -> o.id().toString()).collect(Collectors.toSet());
     }
 
-    private void publishLocation(UUID orderId, UUID riderId, double lat, double lng, Double speed, long now) {
+    private boolean publishLocation(UUID orderId, UUID riderId, double lat, double lng, Double speed, long now) {
         Map<Object, Object> t = tracking.orderTrack(orderId);
         if (t.isEmpty()) {
-            return;
+            // the track hash was lost: rebuild it from Postgres, or drop an order that is no longer ours
+            var row = orders.find(orderId)
+                    .filter(o -> riderId.equals(o.riderId()) && !o.status().isTerminal());
+            if (row.isEmpty()) {
+                tracking.forget(riderId, orderId);
+                return false;
+            }
+            tracking.restore(row.get());
+            log.error("Tracking hash for order {} was missing; rebuilt from Postgres", orderId);
+            t = tracking.orderTrack(orderId);
         }
         boolean pickedUp = "PICKED_UP".equals(t.get("status"));
         var e = eta.compute(lat, lng, pickedUp, d(t, "r_lat"), d(t, "r_lng"), d(t, "d_lat"), d(t, "d_lng"), speed);
@@ -111,6 +126,7 @@ public class LocationService {
         event.put("speed_source", e.speedSource());
         event.put("ts", now);
         tracking.publish(orderId, event);
+        return true;
     }
 
     /**

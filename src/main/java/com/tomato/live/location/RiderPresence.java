@@ -1,5 +1,6 @@
 package com.tomato.live.location;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -15,6 +16,8 @@ import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Component;
 
@@ -66,16 +69,11 @@ public class RiderPresence {
 
     /** One pipelined round trip: GEOADD + ZADD + HSET (+EXPIRE). */
     public void record(UUID riderId, double lat, double lng, long nowMillis, Double speedMps) {
-        record(riderId, lat, lng, nowMillis, speedMps, nowMillis);
-    }
-
-    /** @param positionTsMillis when the position was measured (a heartbeat keeps the old one) */
-    public void record(UUID riderId, double lat, double lng, long nowMillis, Double speedMps, long positionTsMillis) {
         String id = riderId.toString();
         Map<String, String> loc = new HashMap<>();
         loc.put("lat", Double.toString(lat));
         loc.put("lng", Double.toString(lng));
-        loc.put("ts", Long.toString(positionTsMillis));
+        loc.put("ts", Long.toString(nowMillis));
         if (speedMps != null) {
             loc.put("speed", Double.toString(speedMps));
         }
@@ -87,7 +85,7 @@ public class RiderPresence {
                 ops.opsForGeo().add(GEO_KEY, new Point(lng, lat), id);
                 ops.opsForZSet().add(LAST_SEEN_KEY, id, nowMillis);
                 ops.opsForHash().putAll(locKey(riderId), loc);
-                ops.expire(locKey(riderId), java.time.Duration.ofDays(1));
+                ops.expire(locKey(riderId), Duration.ofDays(1));
                 return null;
             }
         });
@@ -108,20 +106,29 @@ public class RiderPresence {
         return out;
     }
 
-    /** Riders whose last ping is older than the cutoff. */
-    public Set<String> silentSince(long cutoffMillis, int limit) {
-        return redis.opsForZSet().rangeByScore(LAST_SEEN_KEY, Double.NEGATIVE_INFINITY, cutoffMillis, 0, limit);
+    /**
+     * Atomically takes riders silent since {@code cutoffMillis} out of the GEO set and the
+     * last-seen ZSET, and returns who was removed. A Lua script, so a rider who pings
+     * between "find silent riders" and "remove them" is never wiped while alive (their
+     * fresh ZADD lands either before the script, so they are not silent, or after it, so
+     * they are re-added). Their last location hash is kept for support and ETA.
+     */
+    public List<String> removeSilent(long cutoffMillis, int limit) {
+        List<String> removed = redis.execute(SWEEP_SCRIPT, List.of(LAST_SEEN_KEY, GEO_KEY),
+                Long.toString(cutoffMillis), Integer.toString(limit));
+        return removed == null ? List.of() : removed;
     }
 
-    /** Removes riders from the searchable set; their last location hash is kept for support/ETA. */
-    public void removeOnline(Set<String> riderIds) {
-        if (riderIds.isEmpty()) {
-            return;
-        }
-        Object[] ids = riderIds.toArray();
-        redis.opsForGeo().remove(GEO_KEY, riderIds.toArray(new String[0]));
-        redis.opsForZSet().remove(LAST_SEEN_KEY, ids);
-    }
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static final RedisScript<List<String>> SWEEP_SCRIPT = new DefaultRedisScript(
+            """
+            local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
+            if #ids > 0 then
+              redis.call('ZREM', KEYS[1], unpack(ids))
+              redis.call('ZREM', KEYS[2], unpack(ids))
+            end
+            return ids
+            """, List.class);
 
     public boolean isOnline(UUID riderId, long nowMillis, long offlineAfterMillis) {
         Double seen = lastSeenMillis(riderId);

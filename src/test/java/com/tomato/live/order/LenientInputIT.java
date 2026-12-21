@@ -24,6 +24,16 @@ class LenientInputIT extends IntegrationTest {
     }
 
     @Test
+    void customerCannotPayLessThanTheItemPrices() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        var r = api.call("POST", "/api/orders", Map.of("restaurant_id", a.restaurants().get(0).id(), "total", 1,
+                        "items", List.of(Map.of("name", "Biryani", "price", 900, "quantity", 3))),
+                a.customers().get(0).token(), Map.of("Idempotency-Key", UUID.randomUUID().toString()));
+        assertThat(r.status()).isEqualTo(422);
+        assertThat(r.code()).isEqualTo("TOTAL_MISMATCH");
+    }
+
+    @Test
     void pingWithLatitudeLongitudeAndStatusWithToAlias() {
         var a = api.actors(1, 1, 1, 2, TestApi.randomPoint());
         var rider = a.riders().get(0);

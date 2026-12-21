@@ -42,6 +42,36 @@ public class TrackingState {
     }
 
     public void riderAssigned(OrderRow order, UUID riderId) {
+        writeProjection(order, riderId);
+        publish(order.id(), Map.of("type", "rider_assigned", "order_id", order.id(), "rider_id", riderId,
+                "status", order.status()));
+    }
+
+    /**
+     * Rewrites the projection of an order from its Postgres row. Used when an after-commit
+     * write was lost (Redis hiccup, crash right after the accept commit), so tracking heals
+     * itself on the rider's next ping instead of staying dark for the whole delivery.
+     */
+    public void restore(OrderRow order) {
+        writeProjection(order, order.riderId());
+    }
+
+    /** Forgets an order the rider no longer carries (its terminal cleanup was lost). */
+    public void forget(UUID riderId, UUID orderId) {
+        redis.opsForSet().remove(riderOrdersKey(riderId), orderId.toString());
+        redis.delete(orderTrackKey(orderId));
+    }
+
+    /**
+     * True at most once per 30 s per rider: rate-limits the Postgres check for a rider whose
+     * carried-orders set is empty, so idle riders do not cost a query on every ping.
+     */
+    public boolean reconcileDue(UUID riderId) {
+        return Boolean.TRUE.equals(redis.opsForValue()
+                .setIfAbsent("rider:" + riderId + ":reconciled", "1", java.time.Duration.ofSeconds(30)));
+    }
+
+    private void writeProjection(OrderRow order, UUID riderId) {
         redis.opsForSet().add(riderOrdersKey(riderId), order.id().toString());
         Map<String, String> h = new LinkedHashMap<>();
         h.put("status", order.status().name());
@@ -51,8 +81,6 @@ public class TrackingState {
         h.put("d_lat", Double.toString(order.dropLat()));
         h.put("d_lng", Double.toString(order.dropLng()));
         redis.opsForHash().putAll(orderTrackKey(order.id()), h);
-        publish(order.id(), Map.of("type", "rider_assigned", "order_id", order.id(), "rider_id", riderId,
-                "status", order.status()));
     }
 
     public void statusChanged(UUID orderId, OrderStatus status, UUID riderId) {

@@ -96,26 +96,46 @@ public class OrderService {
                 drop.lat(), drop.lng());
         orders.addEvent(id, "ORDER_PLACED", null, OrderStatus.PLACED, me.id(), me.role().name(),
                 json.write(Map.of("total", total)));
+        log.info("Order {} placed by customer {} total {}", id, me.id(), total);
         return view(orders.find(id).orElseThrow());
     }
 
+    /**
+     * The server decides what the customer pays (ADR 0002). Items that carry a price set a
+     * floor: a client {@code total} may be higher (delivery fee, taxes, tip) but never lower,
+     * otherwise a customer could send {@code total: 1} for a ₹2,700 basket and the payment
+     * webhook would happily check the amount against that number. Lower → 422 TOTAL_MISMATCH.
+     * With no total, the total is the item sum (unpriced items count {@link #DEFAULT_ITEM_PRICE}).
+     */
     static BigDecimal resolveTotal(CreateOrderRequest req) {
-        if (req.total() != null) {
-            return req.total().setScale(2, RoundingMode.HALF_UP);
-        }
-        List<Item> items = req.items();
-        if (items == null || items.isEmpty()) {
+        List<Item> items = req.items() == null ? List.of() : req.items();
+        if (req.total() == null && items.isEmpty()) {
             throw ApiException.badRequest("VALIDATION_ERROR", "Send total, or at least one item");
         }
-        BigDecimal sum = items.stream()
-                .map(i -> (i.price() == null ? DEFAULT_ITEM_PRICE : i.price())
+        BigDecimal pricedFloor = sum(items.stream().filter(i -> i.price() != null).toList(), BigDecimal.ZERO);
+        BigDecimal total;
+        if (req.total() != null) {
+            total = req.total().setScale(2, RoundingMode.HALF_UP);
+            if (total.compareTo(pricedFloor) < 0) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TOTAL_MISMATCH",
+                        "total is lower than the sum of the item prices",
+                        Map.<String, Object>of("total", total, "items_total", pricedFloor));
+            }
+        } else {
+            total = sum(items, DEFAULT_ITEM_PRICE);
+        }
+        if (total.signum() <= 0) {
+            throw ApiException.badRequest("VALIDATION_ERROR", "Order total must be greater than zero");
+        }
+        return total;
+    }
+
+    private static BigDecimal sum(List<Item> items, BigDecimal unpricedPrice) {
+        return items.stream()
+                .map(i -> (i.price() == null ? unpricedPrice : i.price())
                         .multiply(BigDecimal.valueOf(i.quantity() == null ? 1 : i.quantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
-        if (sum.signum() <= 0) {
-            throw ApiException.badRequest("VALIDATION_ERROR", "Order total must be greater than zero");
-        }
-        return sum;
     }
 
     // ---------------------------------------------------------------- read
@@ -208,6 +228,10 @@ public class OrderService {
                     if (riderId != null) {
                         releaseSlot(riderId, id);
                     }
+                    if (orders.flagRefundIfPaid(id)) {
+                        orders.addEvent(id, "REFUND_REQUIRED", null, null, me.id(), me.role().name(), "{}");
+                        log.warn("Order {} cancelled after payment; flagged REFUND_REQUIRED", id);
+                    }
                 }
                 default -> {
                 }
@@ -217,6 +241,7 @@ public class OrderService {
                 data.put("reason", reason);
             }
             orders.addEvent(id, "STATUS_CHANGED", from, target, me.id(), me.role().name(), json.write(data));
+            log.info("Order {} {} -> {} by {} {}", id, from, target, me.role(), me.id());
             AfterCommit.run(() -> tracking.statusChanged(id, target, riderId));
             return view(orders.find(id).orElseThrow());
         });
