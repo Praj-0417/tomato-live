@@ -53,6 +53,16 @@ app:
     lease-seconds: 15
     retry-delay-seconds: 2
     offline-after-seconds: 60
+  support:
+    azure-endpoint: ${AZURE_OPENAI_ENDPOINT:}
+    azure-api-key: ${AZURE_OPENAI_API_KEY:}
+    azure-deployment: ${AZURE_OPENAI_DEPLOYMENT:}
+    azure-api-version: ${AZURE_OPENAI_API_VERSION:2024-10-21}
+    llm-timeout: 10s
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    support-per-minute: ${SUPPORT_RATE_LIMIT_PER_MINUTE:10}
+    global-per-minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE:3000}
   tracking:
     city-speed-kmh: ${CITY_SPEED_KMH:20}
 

@@ -94,6 +94,33 @@ public class OrderRepository {
                 WHERE id = ? AND rider_id IS NULL AND status = 'READY'""", riderId, orderId);
     }
 
+    /** Non-terminal orders, oldest first (ops delay view). */
+    public List<OrderRow> findActive(int limit) {
+        return jdbc.query(SELECT + " WHERE o.status NOT IN ('DELIVERED', 'CANCELLED') ORDER BY o.created_at LIMIT ?",
+                OrderRepository::map, limit);
+    }
+
+    /** Events for many orders in one query (avoids N+1 in the delay view). */
+    public java.util.Map<UUID, List<EventRow>> eventsFor(java.util.Collection<UUID> orderIds) {
+        java.util.Map<UUID, List<EventRow>> out = new java.util.HashMap<>();
+        if (orderIds.isEmpty()) {
+            return out;
+        }
+        jdbc.query("SELECT * FROM order_events WHERE order_id = ANY (?) ORDER BY id", rs -> {
+            UUID id = rs.getObject("order_id", UUID.class);
+            out.computeIfAbsent(id, k -> new java.util.ArrayList<>()).add(new EventRow(rs.getLong("id"), rs.getString("type"),
+                    rs.getString("from_status"), rs.getString("to_status"), rs.getObject("actor_id", UUID.class),
+                    rs.getString("actor_role"), rs.getString("data"), rs.getObject("created_at", OffsetDateTime.class)));
+        }, (Object) orderIds.toArray(new UUID[0]));
+        return out;
+    }
+
+    public int readyUnassignedCount() {
+        Integer n = jdbc.queryForObject("SELECT count(*)::int FROM orders WHERE status = 'READY' AND rider_id IS NULL",
+                Integer.class);
+        return n == null ? 0 : n;
+    }
+
     public void addEvent(UUID orderId, String type, OrderStatus from, OrderStatus to, UUID actorId, String actorRole,
                          String dataJson) {
         jdbc.update("""
@@ -124,7 +151,7 @@ public class OrderRepository {
                 (rs, i) -> new double[]{rs.getDouble("lat"), rs.getDouble("lng")}, id).stream().findFirst();
     }
 
-    static OrderRow map(ResultSet rs, int i) throws SQLException {
+    public static OrderRow map(ResultSet rs, int i) throws SQLException {
         return new OrderRow(
                 rs.getObject("id", UUID.class),
                 rs.getObject("customer_id", UUID.class),

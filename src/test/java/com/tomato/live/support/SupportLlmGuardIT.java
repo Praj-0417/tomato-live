@@ -1,0 +1,88 @@
+package com.tomato.live.support;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+
+/** LLM path with a scripted model: grounded answers pass, invented statuses are replaced. */
+class SupportLlmGuardIT extends IntegrationTest {
+
+    @MockitoBean
+    AzureOpenAiClient llm;
+
+    private JsonNode node(String json) {
+        return TestApi.JSON.readTree(json);
+    }
+
+    private String placedOrder(TestApi.Actors a) {
+        return api.createOrder(a.customers().get(0), a.restaurants().get(0), UUID.randomUUID().toString(), 40)
+                .body().get("id").asString();
+    }
+
+    @Test
+    void groundedAnswerFromTheModelIsReturnedWithItsToolCalls() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        String id = placedOrder(a);
+        when(llm.enabled()).thenReturn(true);
+        when(llm.chat(any(), any())).thenReturn(
+                node("{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{}\"}}]}"),
+                node("{\"role\":\"assistant\",\"content\":\"Your order has been placed and we are waiting for payment.\"}"));
+
+        var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "where is my order"),
+                a.customers().get(0).token()), 200).body();
+
+        assertThat(r.get("source").asString()).isEqualTo("llm");
+        assertThat(r.get("tools_used").get(0).get("name").asString()).isEqualTo("get_order");
+        assertThat(r.get("tools_used").get(0).get("result").get("status").asString()).isEqualTo("PLACED");
+    }
+
+    @Test
+    void inventedStatusIsRejected() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        String id = placedOrder(a);
+        when(llm.enabled()).thenReturn(true);
+        when(llm.chat(any(), any())).thenReturn(
+                node("{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{}\"}}]}"),
+                node("{\"role\":\"assistant\",\"content\":\"Good news, your order was delivered 5 minutes ago!\"}"));
+
+        var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "where is my order"),
+                a.customers().get(0).token()), 200).body();
+
+        assertThat(r.get("source").asString()).isEqualTo("rules_after_llm_rejected");
+        assertThat(r.get("answer").asString()).doesNotContain("delivered");
+        assertThat(r.get("order_status").asString()).isEqualTo("PLACED");
+    }
+
+    @Test
+    void answerWithoutAnyToolCallIsNotTrusted() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        String id = placedOrder(a);
+        when(llm.enabled()).thenReturn(true);
+        when(llm.chat(any(), any())).thenReturn(node("{\"role\":\"assistant\",\"content\":\"It is on the way!\"}"));
+
+        var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "where is my order"),
+                a.customers().get(0).token()), 200).body();
+
+        assertThat(r.get("source").asString()).isEqualTo("rules");
+    }
+
+    @Test
+    void modelFailureFallsBackToRules() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        String id = placedOrder(a);
+        when(llm.enabled()).thenReturn(true);
+        when(llm.chat(any(), any())).thenThrow(new IllegalStateException("timeout"));
+
+        var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "why late"),
+                a.customers().get(0).token()), 200).body();
+
+        assertThat(r.get("source").asString()).isEqualTo("rules");
+        assertThat(r.get("delay").get("reason").asString()).isEqualTo("PAYMENT_PENDING");
+    }
+}

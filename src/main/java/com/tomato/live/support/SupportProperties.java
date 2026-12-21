@@ -1,0 +1,40 @@
+package com.tomato.live.support;
+
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * @param azureEndpoint     e.g. https://my-resource.openai.azure.com (env AZURE_OPENAI_ENDPOINT)
+ * @param azureApiKey       env AZURE_OPENAI_API_KEY
+ * @param azureDeployment   chat model deployment name (env AZURE_OPENAI_DEPLOYMENT)
+ * @param azureApiVersion   env AZURE_OPENAI_API_VERSION
+ * @param llmTimeout        per-call timeout; on timeout the deterministic answer is used
+ * @param paymentGrace      placed-but-unpaid longer than this counts as PAYMENT_PENDING delay
+ * @param acceptSla         paid order not accepted by the restaurant within this → RESTAURANT_SLOW
+ * @param prepSla           accepted but not READY within this → RESTAURANT_SLOW
+ * @param assignSla         READY without a rider for longer than this → NO_RIDER_AVAILABLE / HIGH_DEMAND
+ * @param highDemandBacklog this many READY-but-unassigned orders system-wide means HIGH_DEMAND
+ */
+@ConfigurationProperties(prefix = "app.support")
+public record SupportProperties(String azureEndpoint, String azureApiKey, String azureDeployment, String azureApiVersion,
+                                Duration llmTimeout, Duration paymentGrace, Duration acceptSla, Duration prepSla,
+                                Duration assignSla, int highDemandBacklog) {
+
+    public SupportProperties {
+        azureApiVersion = azureApiVersion == null || azureApiVersion.isBlank() ? "2024-10-21" : azureApiVersion;
+        llmTimeout = llmTimeout == null ? Duration.ofSeconds(10) : llmTimeout;
+        paymentGrace = paymentGrace == null ? Duration.ofMinutes(5) : paymentGrace;
+        acceptSla = acceptSla == null ? Duration.ofMinutes(5) : acceptSla;
+        prepSla = prepSla == null ? Duration.ofMinutes(20) : prepSla;
+        assignSla = assignSla == null ? Duration.ofMinutes(2) : assignSla;
+        highDemandBacklog = highDemandBacklog <= 0 ? 20 : highDemandBacklog;
+    }
+
+    public boolean llmConfigured() {
+        return notBlank(azureEndpoint) && notBlank(azureApiKey) && notBlank(azureDeployment);
+    }
+
+    private static boolean notBlank(String s) {
+        return s != null && !s.isBlank();
+    }
+}
