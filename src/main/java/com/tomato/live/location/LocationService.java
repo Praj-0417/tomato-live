@@ -19,9 +19,10 @@ import org.springframework.stereotype.Service;
 /**
  * Location ingestion: the hottest write path (every rider, every 5 s).
  *
- * <p>Per ping: one Redis read round trip (previous location, last-seen, carried
- * orders) and one pipelined write (GEOADD, ZADD, HSET). Postgres is touched only when
- * the rider comes back online after being silent. Tracking fan-out goes through Redis
+ * <p>Per ping: three small Redis reads (previous location, last-seen, carried orders),
+ * one pipelined write (GEOADD, ZADD, HSET, EXPIRE) and one PUBLISH per order the rider
+ * is carrying. Postgres is touched only when the rider comes back online after being
+ * silent. Tracking fan-out goes through Redis
  * pub/sub to whichever instance holds the customer's SSE connection.
  */
 @Service
@@ -66,6 +67,28 @@ public class LocationService {
             }
         }
         return new PingResponse(riderId, true, speed, carried == null ? 0 : carried.size());
+    }
+
+    /**
+     * Any authenticated call from the rider's app (polling offers, accepting) proves the
+     * rider is not silent, so it refreshes last-seen at the last known position. Riders
+     * that never sent a position stay invisible to dispatch. ADR 0007.
+     */
+    public void heartbeat(UUID riderId) {
+        try {
+            var loc = presence.location(riderId);
+            if (loc.isEmpty()) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            Double lastSeen = presence.lastSeenMillis(riderId);
+            presence.record(riderId, loc.get().lat(), loc.get().lng(), now, loc.get().speedMps(), loc.get().tsMillis());
+            if (lastSeen == null || now - lastSeen.longValue() > offlineAfterMillis) {
+                riders.markOnline(riderId);
+            }
+        } catch (RuntimeException e) {
+            // a heartbeat must never fail the request it rides on
+        }
     }
 
     private void publishLocation(UUID orderId, UUID riderId, double lat, double lng, Double speed, long now) {

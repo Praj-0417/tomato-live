@@ -5,7 +5,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * @param radiiKm            search radii tried in order (stepwise expansion)
- * @param searchLimit        max riders returned per GEOSEARCH
+ * @param searchLimit        max riders returned per GEOSEARCH (large enough that busy riders near the
+ *                           restaurant cannot hide free riders a little further out)
  * @param offerTtlSeconds    how long a rider has to accept (brief: 30 s)
  * @param pollIntervalMs     worker poll interval
  * @param batchSize          jobs claimed per poll
@@ -19,7 +20,7 @@ public record DispatchProperties(List<Double> radiiKm, int searchLimit, int offe
 
     public DispatchProperties {
         radiiKm = radiiKm == null || radiiKm.isEmpty() ? List.of(1.0, 2.0, 4.0, 8.0) : List.copyOf(radiiKm);
-        searchLimit = searchLimit <= 0 ? 50 : searchLimit;
+        searchLimit = searchLimit <= 0 ? 500 : searchLimit;
         offerTtlSeconds = offerTtlSeconds <= 0 ? 30 : offerTtlSeconds;
         pollIntervalMs = pollIntervalMs <= 0 ? 250 : pollIntervalMs;
         batchSize = batchSize <= 0 ? 20 : batchSize;

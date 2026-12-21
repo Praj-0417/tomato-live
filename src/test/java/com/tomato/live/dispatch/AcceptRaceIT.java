@@ -79,13 +79,31 @@ class AcceptRaceIT extends IntegrationTest {
 
         TestApi.expect(api.post("/api/riders/" + first.id() + "/offers/" + offer1 + "/accept", null, first.token()), 200);
 
-        // Layer 2: even if a stale PENDING offer existed, the order UPDATE guard refuses it.
+        // Layer 2: even if a stale PENDING offer existed, accepting it is refused. Here the unique
+        // index offers_one_accepted_per_order fires first; the order UPDATE guard is covered below.
         UUID offer2 = insertOffer(orderId, second.id(), 30);
         Res late = api.post("/api/riders/" + second.id() + "/offers/" + offer2 + "/accept", null, second.token());
         assertThat(late.status()).isEqualTo(409);
         assertThat(late.code()).isEqualTo("ORDER_ALREADY_ASSIGNED");
         assertThat(activeOrders(second.id())).isZero();
         assertThat(riderIdOf(orderId)).isEqualTo(first.id());
+    }
+
+    @Test
+    void orderGuardAloneRefusesAnAlreadyAssignedOrder() {
+        var a = api.actors(2, 1, 1, 2, TestApi.randomPoint());
+        String orderId = readyOrderWithoutDispatch(a.customers().get(0), a.restaurants().get(0));
+        Actor second = a.riders().get(1);
+        // order already has a rider, but no ACCEPTED offer row exists, so only the orders UPDATE can stop this
+        jdbc.update("UPDATE orders SET rider_id = ?::uuid WHERE id = ?::uuid", a.riders().get(0).id(), orderId);
+        UUID offer = insertOffer(orderId, second.id(), 30);
+
+        Res r = api.post("/api/riders/" + second.id() + "/offers/" + offer + "/accept", null, second.token());
+
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(r.code()).isEqualTo("ORDER_ALREADY_ASSIGNED");
+        assertThat(activeOrders(second.id())).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM offers WHERE id = ?", String.class, offer)).isEqualTo("PENDING");
     }
 
     @Test

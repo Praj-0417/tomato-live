@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
  * All rider location state lives in Redis; Postgres is not written per ping.
  * <ul>
  *   <li>{@code riders:geo} (GEO set) – current position of every online rider; GEOSEARCH
- *       answers "nearest riders around the restaurant" in O(log N + M)</li>
+ *       answers "nearest riders around the restaurant" by scanning only nearby geohash cells</li>
  *   <li>{@code riders:last_seen} (ZSET, score = epoch ms) – lets the sweeper find riders
  *       silent for 60 s with one range query</li>
  *   <li>{@code rider:{id}:loc} (HASH) – last lat/lng/time and rolling speed for ETA</li>
@@ -66,11 +66,16 @@ public class RiderPresence {
 
     /** One pipelined round trip: GEOADD + ZADD + HSET (+EXPIRE). */
     public void record(UUID riderId, double lat, double lng, long nowMillis, Double speedMps) {
+        record(riderId, lat, lng, nowMillis, speedMps, nowMillis);
+    }
+
+    /** @param positionTsMillis when the position was measured (a heartbeat keeps the old one) */
+    public void record(UUID riderId, double lat, double lng, long nowMillis, Double speedMps, long positionTsMillis) {
         String id = riderId.toString();
         Map<String, String> loc = new HashMap<>();
         loc.put("lat", Double.toString(lat));
         loc.put("lng", Double.toString(lng));
-        loc.put("ts", Long.toString(nowMillis));
+        loc.put("ts", Long.toString(positionTsMillis));
         if (speedMps != null) {
             loc.put("speed", Double.toString(speedMps));
         }

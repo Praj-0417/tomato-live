@@ -1,0 +1,10 @@
+# Production overrides (SPRING_PROFILES_ACTIVE=prod on the VM).
+logging:
+  structured:
+    format:
+      console: logstash
+server:
+  tomcat:
+    # behind Caddy; trust its X-Forwarded-* so request.getRemoteAddr() is the client (rate limits)
+    remoteip:
+      internal-proxies: ".*"

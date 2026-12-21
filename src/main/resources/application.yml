@@ -46,7 +46,8 @@ app:
     sweep-interval-ms: 5000
   dispatch:
     radii-km: [1, 2, 4, 8]
-    search-limit: 50
+    search-limit: 500
+    expiry-sweep-ms: 1000
     offer-ttl-seconds: 30
     poll-interval-ms: 250
     batch-size: 20
