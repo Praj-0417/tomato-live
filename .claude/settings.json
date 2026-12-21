@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": ["Bash(./mvnw:*)", "Bash(docker:*)", "Bash(docker compose:*)",
+      "Bash(git add:*)", "Bash(git commit:*)", "Bash(git push:*)",
+      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(curl:*)"],
+    "deny": ["Bash(git push --force:*)", "Bash(rm -rf:*)", "Read(./.env)"]
+  },
+  "hooks": {
+    "PostToolUse": [{ "matcher": "Edit|Write",
+      "hooks": [{ "type": "command", "command": "./mvnw -q compile" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "./mvnw -q test" }] }]
+  }
+}
