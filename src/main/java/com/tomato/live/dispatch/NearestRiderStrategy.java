@@ -20,7 +20,13 @@ import org.springframework.stereotype.Component;
  * lapsed are offered again, nearest first, so an order is never stuck forever.
  */
 @Component
-public class NearestRiderStrategy implements RiderSelectionStrategy {
+public class NearestRiderStrategy {
+
+    /** Riders from the first radius tier that had any, with their current load. */
+    public record Tier(List<RiderSelectionStrategy.Candidate> candidates, Map<UUID, RiderRepository.Load> loads,
+                       double radiusKm) {
+        static final Tier EMPTY = new Tier(List.of(), Map.of(), 0);
+    }
 
     private final RiderPresence presence;
     private final RiderRepository riders;
@@ -32,8 +38,7 @@ public class NearestRiderStrategy implements RiderSelectionStrategy {
         this.props = props;
     }
 
-    @Override
-    public List<Candidate> rank(double lat, double lng, Set<UUID> alreadyTried) {
+    public Tier search(double lat, double lng, Set<UUID> alreadyTried) {
         long now = System.currentTimeMillis();
         long offlineMs = props.offlineAfterSeconds() * 1000L;
         for (double radiusKm : props.radiiKm()) {
@@ -51,22 +56,22 @@ public class NearestRiderStrategy implements RiderSelectionStrategy {
             }
             Map<UUID, RiderRepository.Load> loads = new HashMap<>();
             riders.loads(found.keySet()).forEach(l -> loads.put(l.id(), l));
-            List<Candidate> fresh = new ArrayList<>();
-            List<Candidate> retry = new ArrayList<>();
+            List<RiderSelectionStrategy.Candidate> fresh = new ArrayList<>();
+            List<RiderSelectionStrategy.Candidate> retry = new ArrayList<>();
             found.forEach((id, dist) -> {
                 RiderRepository.Load load = loads.get(id);
                 if (load == null || !load.hasFreeSlot()) {
                     return;
                 }
-                (alreadyTried.contains(id) ? retry : fresh).add(new Candidate(id, dist));
+                (alreadyTried.contains(id) ? retry : fresh).add(new RiderSelectionStrategy.Candidate(id, dist));
             });
             if (!fresh.isEmpty()) {
-                return fresh;
+                return new Tier(fresh, loads, radiusKm);
             }
             if (radiusKm == props.radiiKm().get(props.radiiKm().size() - 1) && !retry.isEmpty()) {
-                return retry; // everyone nearby was tried: go round again
+                return new Tier(retry, loads, radiusKm); // everyone nearby was tried: go round again
             }
         }
-        return List.of();
+        return Tier.EMPTY;
     }
 }

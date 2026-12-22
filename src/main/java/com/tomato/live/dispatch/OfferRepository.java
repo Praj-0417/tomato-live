@@ -23,10 +23,15 @@ public class OfferRepository {
     }
 
     public void insert(UUID id, UUID orderId, UUID riderId, double distanceM, int ttlSeconds) {
+        insert(id, orderId, riderId, distanceM, ttlSeconds, "SOLO", null, null);
+    }
+
+    public void insert(UUID id, UUID orderId, UUID riderId, double distanceM, int ttlSeconds, String kind,
+                       UUID batchedWith, String surge) {
         jdbc.update("""
-                INSERT INTO offers (id, order_id, rider_id, status, distance_m, expires_at)
-                VALUES (?, ?, ?, 'PENDING', ?, now() + make_interval(secs => ?))""",
-                id, orderId, riderId, distanceM, ttlSeconds);
+                INSERT INTO offers (id, order_id, rider_id, status, distance_m, expires_at, kind, batched_with, surge)
+                VALUES (?, ?, ?, 'PENDING', ?, now() + make_interval(secs => ?), ?, ?, ?)""",
+                id, orderId, riderId, distanceM, ttlSeconds, kind, batchedWith, surge);
     }
 
     public Optional<OfferRow> find(UUID id) {
@@ -87,15 +92,17 @@ public class OfferRepository {
         return Set.copyOf(jdbc.queryForList("SELECT DISTINCT rider_id FROM offers WHERE order_id = ?", UUID.class, orderId));
     }
 
-    public record PendingForRider(UUID offerId, UUID orderId) {
+    public record PendingForRider(UUID offerId, UUID orderId, String kind, UUID batchedWith, OffsetDateTime expiresAt) {
     }
 
     public List<PendingForRider> pendingForRider(UUID riderId) {
         return jdbc.query("""
-                SELECT id, order_id FROM offers
+                SELECT id, order_id, kind, batched_with, expires_at FROM offers
                 WHERE rider_id = ? AND status = 'PENDING' AND expires_at > now()
                 ORDER BY created_at""",
-                (rs, i) -> new PendingForRider(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class)),
+                (rs, i) -> new PendingForRider(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),
+                        rs.getString("kind"), rs.getObject("batched_with", UUID.class),
+                        rs.getObject("expires_at", OffsetDateTime.class)),
                 riderId);
     }
 }

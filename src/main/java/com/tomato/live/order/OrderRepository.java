@@ -122,6 +122,27 @@ public class OrderRepository {
                 OrderRepository::map, riderId);
     }
 
+    /** READY orders already assigned to one of these riders (not picked up yet): batching partners. */
+    public List<OrderRow> findReadyAssignedTo(Collection<UUID> riderIds) {
+        if (riderIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query(SELECT + " WHERE o.status = 'READY' AND o.rider_id = ANY (?)", OrderRepository::map,
+                (Object) riderIds.toArray(new UUID[0]));
+    }
+
+    /** READY orders still waiting for a rider whose restaurant is inside a lat/lng box (surge demand). */
+    public int readyUnassignedNear(double lat, double lng, double radiusKm) {
+        double dLat = radiusKm / 111.0;
+        double dLng = radiusKm / (111.0 * Math.max(0.1, Math.cos(Math.toRadians(lat))));
+        Integer n = jdbc.queryForObject("""
+                SELECT count(*) FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+                WHERE o.status = 'READY' AND o.rider_id IS NULL
+                  AND r.lat BETWEEN ? AND ? AND r.lng BETWEEN ? AND ?""", Integer.class,
+                lat - dLat, lat + dLat, lng - dLng, lng + dLng);
+        return n == null ? 0 : n;
+    }
+
     /** Non-terminal orders, oldest first (ops delay view). */
     public List<OrderRow> findActive(int limit) {
         return jdbc.query(SELECT + " WHERE o.status NOT IN ('DELIVERED', 'CANCELLED') ORDER BY o.created_at LIMIT ?",

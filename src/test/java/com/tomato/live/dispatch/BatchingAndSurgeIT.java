@@ -1,0 +1,115 @@
+package com.tomato.live.dispatch;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.tomato.live.support.IntegrationTest;
+import com.tomato.live.support.TestApi;
+import com.tomato.live.support.TestApi.Actor;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+
+/** Bonus features: two orders on one route go to one rider; surge level is measured. */
+class BatchingAndSurgeIT extends IntegrationTest {
+
+    @Test
+    void secondOrderOnTheSameRouteIsBatchedOntoTheRiderAlreadyGoingThere() {
+        double[] p = TestApi.randomPoint();
+        Actor restaurant = register("restaurant", p[0] + 0.001, p[1], null);
+        Actor customer = api.actors(0, 0, 1, 2, p).customers().get(0);
+        Actor busy = register("rider", null, null, 2);
+        api.ping(busy, p[0], p[1]);
+
+        // order A: ~3.3 km north; the rider takes it and is heading to the restaurant
+        String a = readyOrder(customer, restaurant, p[0] + 0.03, p[1]);
+        TestApi.expect(api.accept(busy, api.awaitOffer(busy, a)), 200);
+
+        // an idle rider even closer to the restaurant
+        Actor idle = register("rider", null, null, 2);
+        api.ping(idle, p[0] + 0.0008, p[1]);
+
+        // order B: same restaurant, drop 200 m past A's drop: one route
+        String b = readyOrder(customer, restaurant, p[0] + 0.032, p[1]);
+        String offerId = api.awaitOffer(busy, b);
+
+        JsonNode offer = offerFor(busy, offerId);
+        assertThat(offer.get("kind").asString()).isEqualTo("BATCH");
+        assertThat(offer.get("batched_with").asString()).isEqualTo(a);
+        TestApi.expect(api.accept(busy, offerId), 200);
+        assertThat(jdbc.queryForObject("SELECT active_orders FROM riders WHERE id = ?::uuid", Integer.class, busy.id()))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void orderGoingTheOtherWayGoesToAnIdleRiderInstead() {
+        double[] p = TestApi.randomPoint();
+        Actor restaurant = register("restaurant", p[0] + 0.001, p[1], null);
+        Actor customer = api.actors(0, 0, 1, 2, p).customers().get(0);
+        Actor busy = register("rider", null, null, 2);
+        api.ping(busy, p[0], p[1]);
+        String a = readyOrder(customer, restaurant, p[0] + 0.03, p[1]);
+        TestApi.expect(api.accept(busy, api.awaitOffer(busy, a)), 200);
+        Actor idle = register("rider", null, null, 2);
+        api.ping(idle, p[0] + 0.004, p[1]); // farther away than the busy rider
+
+        String b = readyOrder(customer, restaurant, p[0] - 0.03, p[1]); // south: opposite direction
+        String offerId = api.awaitOffer(idle, b);
+
+        assertThat(offerFor(idle, offerId).get("kind").asString()).isEqualTo("SOLO");
+    }
+
+    @Test
+    void manyWaitingOrdersAndNoFreeRidersIsSurge() {
+        double[] p = TestApi.randomPoint();
+        var a = api.actors(0, 1, 1, 2, p);
+        for (int i = 0; i < 3; i++) {
+            api.readyOrder(a.customers().get(0), a.restaurants().get(0), 100 + i);
+        }
+        String admin = TestApi.expect(api.post("/api/auth/login",
+                Map.of("email", "admin@test.local", "password", "admin-pass-123"), null), 200).body().get("token").asString();
+
+        var r = TestApi.expect(api.get("/api/ops/surge?lat=" + p[0] + "&lng=" + p[1], admin), 200).body();
+
+        assertThat(r.get("level").asString()).isEqualTo("SURGE");
+        assertThat(r.get("waiting_orders").asInt()).isGreaterThanOrEqualTo(3);
+        assertThat(r.get("free_riders").asInt()).isZero();
+        assertThat(api.get("/api/ops/surge?lat=" + p[0] + "&lng=" + p[1], a.customers().get(0).token()).status())
+                .isEqualTo(403);
+    }
+
+    private Actor register(String role, Double lat, Double lng, Integer capacity) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("name", role, "email",
+                role + "-" + UUID.randomUUID() + "@test.local", "password", "password-123", "role", role));
+        if (lat != null) {
+            body.put("location", Map.of("lat", lat, "lng", lng));
+        }
+        if (capacity != null) {
+            body.put("capacity", capacity);
+        }
+        var r = TestApi.expect(api.post("/api/auth/register", body, null), 201).body();
+        return new Actor(r.get("user_id").asString(), r.get("token").asString());
+    }
+
+    private String readyOrder(Actor customer, Actor restaurant, double dropLat, double dropLng) {
+        var o = TestApi.expect(api.call("POST", "/api/orders", Map.of("restaurant_id", restaurant.id(), "total", 200,
+                        "items", List.of(Map.of("name", "Dosa", "price", 200, "quantity", 1)),
+                        "delivery", Map.of("lat", dropLat, "lng", dropLng)),
+                customer.token(), Map.of("Idempotency-Key", UUID.randomUUID().toString())), 201);
+        String id = o.body().get("id").asString();
+        TestApi.expect(api.pay(id, 200, "evt_" + UUID.randomUUID()), 200);
+        TestApi.expect(api.status(id, "ACCEPTED", restaurant), 200);
+        TestApi.expect(api.status(id, "READY", restaurant), 200);
+        return id;
+    }
+
+    private JsonNode offerFor(Actor rider, String offerId) {
+        for (JsonNode o : api.get("/api/riders/" + rider.id() + "/offers", rider.token()).body().get("offers")) {
+            if (offerId.equals(o.get("offer_id").asString())) {
+                return o;
+            }
+        }
+        throw new AssertionError("offer " + offerId + " not listed");
+    }
+}

@@ -1,0 +1,113 @@
+package com.tomato.live.dispatch;
+
+import com.tomato.live.common.Geo;
+import com.tomato.live.order.OrderRepository;
+import com.tomato.live.order.OrderRow;
+import com.tomato.live.rider.RiderRepository;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.context.annotation.Primary;
+import org.springframework.stereotype.Component;
+
+/**
+ * Bonus: batching and surge-aware assignment, on top of the nearest-rider search.
+ *
+ * <p><b>Cost.</b> Every candidate is scored by the extra metres driven to serve the new
+ * order B (pickup at restaurant rB, drop dB):
+ * <ul>
+ *   <li>an idle rider (SOLO): rider → rB → dB;</li>
+ *   <li>a rider already heading to restaurant rA for order A, not picked up yet (BATCH):
+ *       the detour of doing both, {@code d(rA,rB) + min(rB→dA→dB, rB→dB→dA) − d(rA,dA)}.</li>
+ * </ul>
+ * Lowest cost is offered first. A batch is only considered for a rider carrying exactly one
+ * order (two orders per route) whose restaurant is close to rB and whose detour is a small
+ * share of B's own trip.
+ *
+ * <p><b>Surge.</b> The local level from {@link SurgeMonitor} loosens or tightens batching and
+ * protects idle riders when they are scarce:
+ * <pre>
+ *   level    max restaurant gap   max detour / B trip   idle rider cost ×
+ *   NORMAL         300 m                 25 %                 1.0
+ *   BUSY           800 m                 50 %                 1.2
+ *   SURGE         1500 m                 80 %                 1.5
+ * </pre>
+ * Under surge a compatible batch therefore wins over sending a free rider across town, so
+ * free riders stay available for orders nobody else can take. None of this affects safety:
+ * capacity, one rider per order and offer expiry are still enforced in SQL by the worker.
+ */
+@Component
+@Primary
+public class SurgeAwareStrategy implements RiderSelectionStrategy {
+
+    record Tuning(double maxRestaurantGapM, double maxDetourShare, double soloPenalty) {
+    }
+
+    static final Map<SurgeMonitor.Level, Tuning> TUNING = Map.of(
+            SurgeMonitor.Level.NORMAL, new Tuning(300, 0.25, 1.0),
+            SurgeMonitor.Level.BUSY, new Tuning(800, 0.5, 1.2),
+            SurgeMonitor.Level.SURGE, new Tuning(1500, 0.8, 1.5));
+
+    private final NearestRiderStrategy nearest;
+    private final SurgeMonitor surge;
+    private final OrderRepository orders;
+
+    public SurgeAwareStrategy(NearestRiderStrategy nearest, SurgeMonitor surge, OrderRepository orders) {
+        this.nearest = nearest;
+        this.surge = surge;
+        this.orders = orders;
+    }
+
+    @Override
+    public Ranking rank(OrderRow b, Set<UUID> alreadyTried) {
+        SurgeMonitor.Snapshot level = surge.at(b.restaurantLat(), b.restaurantLng());
+        NearestRiderStrategy.Tier tier = nearest.search(b.restaurantLat(), b.restaurantLng(), alreadyTried);
+        if (tier.candidates().isEmpty()) {
+            return new Ranking(List.of(), level);
+        }
+        Tuning t = TUNING.get(level.level());
+        double tripB = Geo.haversineMeters(b.restaurantLat(), b.restaurantLng(), b.dropLat(), b.dropLng());
+
+        List<UUID> carryingOne = tier.candidates().stream().map(Candidate::riderId)
+                .filter(id -> {
+                    RiderRepository.Load l = tier.loads().get(id);
+                    return l != null && l.activeOrders() == 1;
+                }).toList();
+        Map<UUID, OrderRow> partner = orders.findReadyAssignedTo(carryingOne).stream()
+                .filter(a -> !a.id().equals(b.id()))
+                .collect(Collectors.toMap(OrderRow::riderId, a -> a, (x, y) -> x));
+
+        List<Candidate> ranked = new ArrayList<>();
+        for (Candidate c : tier.candidates()) {
+            OrderRow a = partner.get(c.riderId());
+            Double detour = a == null ? null : batchDetour(a, b, t, tripB);
+            if (detour != null) {
+                ranked.add(new Candidate(c.riderId(), c.distanceMeters(), Kind.BATCH, a.id(), detour));
+            } else {
+                ranked.add(new Candidate(c.riderId(), c.distanceMeters(), Kind.SOLO, null,
+                        (c.distanceMeters() + tripB) * t.soloPenalty()));
+            }
+        }
+        ranked.sort(Comparator.comparingDouble(Candidate::costMeters));
+        return new Ranking(ranked, level);
+    }
+
+    /** Detour in metres if A and B fit on one route under this tuning, else null. */
+    static Double batchDetour(OrderRow a, OrderRow b, Tuning t, double tripB) {
+        double gap = Geo.haversineMeters(a.restaurantLat(), a.restaurantLng(), b.restaurantLat(), b.restaurantLng());
+        if (gap > t.maxRestaurantGapM()) {
+            return null;
+        }
+        double soloA = Geo.haversineMeters(a.restaurantLat(), a.restaurantLng(), a.dropLat(), a.dropLng());
+        double rbDa = Geo.haversineMeters(b.restaurantLat(), b.restaurantLng(), a.dropLat(), a.dropLng());
+        double rbDb = tripB;
+        double daDb = Geo.haversineMeters(a.dropLat(), a.dropLng(), b.dropLat(), b.dropLng());
+        double combined = gap + Math.min(rbDa + daDb, rbDb + daDb);
+        double detour = Math.max(0, combined - soloA);
+        return detour <= t.maxDetourShare() * tripB + gap ? detour : null;
+    }
+}
