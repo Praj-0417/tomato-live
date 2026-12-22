@@ -13,6 +13,9 @@ For the person setting up the production VM. The stack is Docker Compose: `app` 
 - **NSG inbound rules:** allow **80/tcp** and **443/tcp** from Any. Caddy needs 80 for the
   Let's Encrypt challenge and the HTTP→HTTPS redirect. Also allow **22/tcp**, because the
   GitHub Actions deploy job connects over SSH from GitHub-hosted runners. Use key-only SSH.
+- **Server setup.** `deploy/server-setup.sh` does the rest of this section on a fresh Ubuntu 24.04
+  VM, plus updates, swap, ufw, fail2ban, the backup cron and a deploy key. Run it as the admin user
+  (e.g. `azureuser`); that user then also serves as the deploy user. By hand instead:
 - **Docker Engine + the compose plugin**, and git:
   ```bash
   curl -fsSL https://get.docker.com | sudo sh   # or follow docs.docker.com/engine/install/ubuntu
@@ -42,7 +45,8 @@ a clone, run the workflow once (section 5) and create `.env` afterwards.
 ```bash
 cd /opt/tomato && cp .env.example .env && chmod 600 .env
 ```
-`.env` is git-ignored and Docker-ignored, so never commit it. Set every variable:
+Write plain `KEY=value` lines without quotes, and never `source` the file: it is Docker's format,
+not shell. `.env` is git-ignored and Docker-ignored, so never commit it. Set every variable:
 
 | Variable | Value | How to generate / notes |
 |---|---|---|
@@ -84,8 +88,9 @@ and 443 are open. Flyway creates the schema on the app's first start.
 `.github/workflows/deploy.yml` runs after **CI** succeeds on `main`, or by hand with
 "Run workflow". It builds the Docker image on GitHub's runner, streams it to the VM with
 `docker save | ssh docker load`, copies the compose/Caddy/script files, runs `up -d --no-build`
-with the new image tag, waits up to 5 minutes for `/actuator/health` to report UP, runs
-`scripts/warmup.sh`, then prunes old images. Until `SSH_HOST` is set the job skips itself.
+with the new image tag, waits up to 5 minutes for `/actuator/health` to report UP, restarts
+Caddy, keeps the 3 newest app images, then runs `scripts/warmup.sh` from the runner against the
+public URL. Until `SSH_HOST` is set the job skips itself.
 
 Generate a key on your own machine, not on the VM:
 ```bash
@@ -98,7 +103,7 @@ variables → Actions:
 | Secret | Value |
 |---|---|
 | `SSH_HOST` | `APP_DOMAIN` or the VM's public IP |
-| `SSH_USER` | `deploy` |
+| `SSH_USER` | `deploy`, or the admin user if you ran `server-setup.sh` |
 | `SSH_KEY` | The full **private** key file `tomato_deploy`, including the BEGIN/END lines |
 | `SSH_KNOWN_HOSTS` | Optional but recommended: output of `ssh-keyscan -H <host>` run once from your machine. Pins the VM's host key; without it the workflow trusts whatever key answers. |
 
@@ -107,9 +112,9 @@ variables → Actions:
 ```bash
 mkdir -p /opt/tomato/backups     # the cron redirect below needs it to exist
 crontab -e                       # as deploy, add:
-15 2 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
+30 21 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
 ```
-`backup.sh` writes a gzipped `pg_dump` and keeps the newest 7. Run it once by hand to test it.
+The VM clock is UTC, so 21:30 is 03:00 IST. `backup.sh` writes a gzipped `pg_dump` and keeps the newest 7. Run it once by hand to test it.
 To restore into an **empty** database:
 ```bash
 gunzip -c backups/tomato-<stamp>.sql.gz | dc exec -T postgres psql -U tomato -d tomato

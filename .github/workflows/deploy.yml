@@ -25,6 +25,7 @@ jobs:
     env:
       SSH_HOST: ${{ secrets.SSH_HOST }}
       SSH_USER: ${{ secrets.SSH_USER }}
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Skip when the VM is not configured yet
         id: gate
@@ -37,12 +38,12 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.gate.outputs.skip != 'true'
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.DEPLOY_SHA }}
 
       - name: Build image
         if: steps.gate.outputs.skip != 'true'
         run: |
-          TAG="tomato-app:${GITHUB_SHA::12}"
+          TAG="tomato-app:${DEPLOY_SHA::12}"
           docker build -t "$TAG" -t tomato-app:latest .
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
@@ -69,22 +70,36 @@ jobs:
           docker save "$TAG" tomato-app:latest | gzip -1 | $SSH 'gunzip | docker load'
           tar czf - deploy scripts .env.example | $SSH 'mkdir -p /opt/tomato && tar xzf - -C /opt/tomato'
 
-      - name: Restart, wait for health, warm up
+      - name: Restart and wait for health
         if: steps.gate.outputs.skip != 'true'
         run: |
           ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "APP_IMAGE=$TAG bash -s" <<'REMOTE'
           set -euo pipefail
           cd /opt/tomato
+          if [ ! -f .env ]; then
+            echo "/opt/tomato/.env is missing: create it (docs/AZURE_HANDOFF.md section 3), then re-run"; exit 1
+          fi
           COMPOSE="docker compose -f deploy/docker-compose.prod.yml --env-file .env"
           $COMPOSE up -d --no-build
           for i in $(seq 1 60); do
-            if $COMPOSE exec -T app curl -fsS http://localhost:8080/actuator/health | grep -q '"status":"UP"'; then
+            # </dev/null: this script arrives on stdin, and "exec" would swallow the rest of it
+            if $COMPOSE exec -T app curl -fsS http://localhost:8080/actuator/health </dev/null | grep '"status":"UP"' >/dev/null; then
               echo "app is UP after $((i * 5))s"; break
             fi
             if [ "$i" -eq 60 ]; then echo "app never became healthy"; $COMPOSE logs --tail=200 app; exit 1; fi
             sleep 5
           done
-          set -a; . ./.env; set +a
-          ./scripts/warmup.sh "https://$APP_DOMAIN"
+          # The Caddyfile is a single-file bind mount: restart to pick up a newly copied one.
+          $COMPOSE restart caddy </dev/null
+          # Keep the 3 newest app images (rollback); drop older ones and dangling layers.
+          docker images tomato-app --format '{{.Tag}}' | grep -vx latest | tail -n +4 \
+            | sed 's/^/tomato-app:/' | xargs -r docker rmi || true
           docker image prune -f >/dev/null
+          echo "deploy finished: $APP_IMAGE"
           REMOTE
+
+      - name: Warm up through the public URL
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          DOMAIN=$(ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "sed -n 's/^APP_DOMAIN=//p' /opt/tomato/.env")
+          bash scripts/warmup.sh "https://$DOMAIN"
