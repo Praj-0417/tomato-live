@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import java.time.Duration;
 
 /**
  * Redis projections that let the hot path (a location ping every 5 s per rider)
@@ -68,7 +69,7 @@ public class TrackingState {
      */
     public boolean reconcileDue(UUID riderId) {
         return Boolean.TRUE.equals(redis.opsForValue()
-                .setIfAbsent("rider:" + riderId + ":reconciled", "1", java.time.Duration.ofSeconds(30)));
+                .setIfAbsent("rider:" + riderId + ":reconciled", "1", Duration.ofSeconds(30)));
     }
 
     private void writeProjection(OrderRow order, UUID riderId) {

@@ -292,17 +292,20 @@ Postgres update happens only when a rider comes back online after silence.
 **Dispatch.** Each instance polls every 250 ms and claims up to 20 jobs; each job is one
 short transaction. GEOSEARCH cost depends on the riders near the restaurant, not on fleet size.
 
-**N app instances are safe.** Jobs are claimed with SKIP LOCKED, and the order and rider row
-locks and partial unique indexes stop double offers and double assignment. The sweepers are
-idempotent. SSE fan-out goes through Redis pub/sub, so no sticky sessions. JWT is stateless,
-and idempotency keys live in Postgres. Production runs one instance; `DispatchIT` runs 9
-concurrent pollers against one database.
+**N app instances stay correct, but only one is run and tested.** Jobs are claimed with
+SKIP LOCKED, and the order and rider row locks and partial unique indexes stop double offers
+and double assignment; `DispatchIT` runs 9 concurrent pollers against one database. The
+sweepers are idempotent (the offline sweep is one atomic Lua script). SSE fan-out goes
+through Redis pub/sub, so no sticky sessions, but every instance receives every tracking
+message, which is the first thing to change before scaling out (below). Production runs one
+instance on one VM, which is what the brief needs.
 
 **What to shard next, in order:**
 1. Location by zone: `riders:geo:{zone}` keys and a zone column on jobs so workers own zones.
 2. Pub/sub: subscribe per order on connect instead of `track:order:*` on every instance, or use
    Redis Cluster sharded pub/sub.
-3. Postgres: partition `order_events` and `offers` by month, prune DONE jobs, add PgBouncer
+3. Postgres: partition `order_events` and `offers` by month (closed jobs, dead offers and old
+   idempotency keys are already pruned nightly by `RetentionJob`), add PgBouncer
    when instances × `DB_POOL_SIZE` (default 20) nears `max_connections`, and use a read
    replica for timelines.
 

@@ -17,7 +17,7 @@ calls. Built for the India AI Open Round 2 brief ([docs/BRIEF.md](docs/BRIEF.md)
 | An order never gets two riders | Accept = one transaction of three conditional UPDATEs (offer PENDING and unexpired, order unassigned and READY, rider under capacity) + unique partial index "one ACCEPTED offer per order" |
 | A rider never exceeds capacity | `UPDATE riders ... WHERE active_orders < capacity` + `CHECK (active_orders <= capacity)` |
 | Late accept after 30 s is refused | `expires_at > now()` (database clock) inside the accept UPDATE → 409 `OFFER_EXPIRED` |
-| Dispatch never runs in a request | READY inserts a row in `dispatch_jobs`; a `@Scheduled` worker claims jobs with `FOR UPDATE SKIP LOCKED`, safe with N instances |
+| Dispatch never runs in a request | READY inserts a row in `dispatch_jobs`; a `@Scheduled` worker claims jobs with `FOR UPDATE SKIP LOCKED` (9 concurrent pollers tested) |
 | No duplicate orders | `Idempotency-Key` row + order insert + stored response in one transaction, keyed per user |
 | Payment is processed once | HMAC over the raw body, 300 s tolerance, event id primary key; replay → 409 `DUPLICATE_EVENT` |
 | No Postgres write per location ping | Redis GEO + last-seen ZSET; silent > 60 s → offline sweeper |

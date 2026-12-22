@@ -27,9 +27,69 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-reports
-          path: target/surefire-reports
+          name: test-reports
+          path: |
+            target/surefire-reports
+            target/failsafe-reports
+            target/site/jacoco-merged
           if-no-files-found: ignore
+
+  # Brief G2: run the load simulator against the real jar on every push and fail on any
+  # double assignment or capacity breach, then re-check the invariants straight in SQL.
+  simulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_DB: tomato, POSTGRES_USER: tomato, POSTGRES_PASSWORD: tomato }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tomato" --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else-0123456789
+      PAYMENT_WEBHOOK_SECRET: whsec_aiopen_r2_test
+      EVAL_ENABLED: "true"
+      RATE_LIMIT_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build jar and test classes
+        run: ./mvnw -B -q -DskipTests package test-compile
+      - name: Start the app
+        run: |
+          nohup java -jar target/tomato-live-*.jar > app.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:8080/actuator/health | grep -q UP && exit 0
+            sleep 2
+          done
+          cat app.log; exit 1
+      - name: Simulate 30 riders and 90 orders
+        run: >-
+          ./mvnw -B -q exec:java -Dexec.classpathScope=test
+          -Dexec.mainClass=com.tomato.live.sim.Simulator
+          -Dexec.args="--base http://localhost:8080 --riders 30 --orders 90 --minutes 1"
+      - name: Invariants in SQL
+        env: { PGPASSWORD: tomato }
+        run: |
+          q() { psql -h localhost -U tomato -d tomato -tAc "$1"; }
+          doubles=$(q "SELECT count(*) FROM (SELECT order_id FROM offers WHERE status='ACCEPTED' GROUP BY order_id HAVING count(*) > 1) d")
+          over=$(q "SELECT count(*) FROM riders WHERE active_orders > capacity")
+          drift=$(q "SELECT count(*) FROM riders r WHERE active_orders <> (SELECT count(*) FROM orders o WHERE o.rider_id = r.id AND o.status IN ('READY','PICKED_UP'))")
+          echo "double accepted=$doubles overbooked=$over counter drift=$drift"
+          test "$doubles" = 0 && test "$over" = 0 && test "$drift" = 0
+      - name: App log
+        if: always()
+        run: tail -n 200 app.log
 
   secrets-scan:
     runs-on: ubuntu-latest

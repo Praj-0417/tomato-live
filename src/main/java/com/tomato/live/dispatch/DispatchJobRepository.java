@@ -66,6 +66,13 @@ public class DispatchJobRepository {
                 WHERE id = ? AND status = 'RUNNING'""", seconds, note, jobId);
     }
 
+    /** A rider came online: jobs backing off for lack of riders run on the next poll. */
+    public int wakeJobsWaitingForRiders() {
+        return jdbc.update("""
+                UPDATE dispatch_jobs SET run_at = now(), updated_at = now()
+                WHERE status = 'PENDING' AND last_error = 'no rider available' AND run_at > now()""");
+    }
+
     public void complete(long jobId) {
         jdbc.update("UPDATE dispatch_jobs SET status = 'DONE', locked_until = NULL, updated_at = now() WHERE id = ?", jobId);
     }

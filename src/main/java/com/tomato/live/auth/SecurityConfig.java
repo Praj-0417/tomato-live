@@ -40,7 +40,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Stateless JWT security. Public: auth, webhook (signature-checked instead), eval hook
  * (only exists when EVAL_ENABLED=true), docs, health. Everything else needs a token;
- * per-role rules live on controllers via @PreAuthorize, ownership in services.
+ * role and ownership rules live in the services (each checks CurrentUser before acting);
+ * the admin-only delay view also carries @PreAuthorize.
  */
 @Configuration
 @EnableMethodSecurity

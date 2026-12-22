@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
  * "Where is my order?" / "Why is it late?" answered only from tool results.
@@ -64,7 +65,7 @@ public class SupportService {
 
     public SupportService(SupportTools tools, DelayClassifier classifier, AzureOpenAiClient llm, OrderRepository orders,
                           RiderPresence presence, Json json,
-                          @org.springframework.beans.factory.annotation.Value("${app.location.offline-after-seconds:60}")
+                          @Value("${app.location.offline-after-seconds:60}")
                           long offlineAfterSeconds) {
         this.tools = tools;
         this.classifier = classifier;
@@ -207,7 +208,13 @@ public class SupportService {
                 return null; // ungrounded: fall back
             }
             if (!consistentWithFacts(answer, o)) {
-                log.warn("LLM answer mentioned a status the tools did not return; using deterministic answer");
+                log.warn("LLM answer for order {} mentioned a status the tools did not return; using deterministic answer",
+                        o.id());
+                return askRules(me, o, intent, delay, "rules_after_llm_rejected");
+            }
+            if (!consistentWithEta(answer, used)) {
+                log.warn("LLM answer for order {} gave a time the ETA tool did not support; using deterministic answer",
+                        o.id());
                 return askRules(me, o, intent, delay, "rules_after_llm_rejected");
             }
             return new AskResponse(answer, intent, "llm", o.id(), o.status().name(), view(delay), used);
@@ -233,6 +240,35 @@ public class SupportService {
                 if (a.contains(word) && !negated(a, word)) {
                     return false;
                 }
+            }
+        }
+        return true;
+    }
+
+    private static final java.util.regex.Pattern DURATION = java.util.regex.Pattern.compile(
+            "(\\d+)\\s*(?:-\\s*\\d+\\s*)?(min|mins|minute|minutes|hr|hrs|hour|hours)\\b");
+
+    /**
+     * An answer may only state a duration if get_eta returned one, and then only a value
+     * close to it (half to 1.5× the tool's minutes, plus 2 min of rounding slack). Stops the
+     * model from saying "arriving in 5 minutes" when the ETA is unknown.
+     */
+    static boolean consistentWithEta(String answer, List<ToolUse> used) {
+        var m = DURATION.matcher(answer.toLowerCase(Locale.ROOT));
+        Double etaMinutes = null;
+        for (ToolUse u : used) {
+            if ("get_eta".equals(u.name()) && u.result() instanceof Map<?, ?> r
+                    && Boolean.TRUE.equals(r.get("eta_available")) && r.get("eta_seconds") instanceof Number n) {
+                etaMinutes = n.doubleValue() / 60.0;
+            }
+        }
+        while (m.find()) {
+            if (etaMinutes == null) {
+                return false;
+            }
+            double v = Double.parseDouble(m.group(1)) * (m.group(2).startsWith("h") ? 60 : 1);
+            if (v < etaMinutes * 0.5 - 2 || v > etaMinutes * 1.5 + 2) {
+                return false;
             }
         }
         return true;

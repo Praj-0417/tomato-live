@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
  * The only way the support assistant can learn anything: four read-only tools over
@@ -33,7 +34,7 @@ public class SupportTools {
 
     public SupportTools(OrderRepository orders, OrderService orderService, RiderPresence presence,
                         TrackingService tracking,
-                        @org.springframework.beans.factory.annotation.Value("${app.location.offline-after-seconds:60}")
+                        @Value("${app.location.offline-after-seconds:60}")
                         long offlineAfterSeconds) {
         this.orders = orders;
         this.orderService = orderService;
