@@ -4,6 +4,12 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
+ * @param llmBaseUrl        any OpenAI-compatible API, e.g. https://generativelanguage.googleapis.com/v1beta/openai
+ *                          (env LLM_BASE_URL); preferred over Azure when set with a key and model
+ * @param llmApiKey         sent as "Authorization: Bearer" (env LLM_API_KEY)
+ * @param llmModel          model name (env LLM_MODEL)
+ * @param llmRequestsPerMinute model calls allowed per minute across the app (free tiers are small)
+ * @param llmRequestsPerDay    model calls allowed per day across the app
  * @param azureEndpoint     e.g. https://my-resource.openai.azure.com (env AZURE_OPENAI_ENDPOINT)
  * @param azureApiKey       env AZURE_OPENAI_API_KEY
  * @param azureDeployment   chat model deployment name (env AZURE_OPENAI_DEPLOYMENT)
@@ -16,13 +22,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param highDemandBacklog this many READY-but-unassigned orders system-wide means HIGH_DEMAND
  */
 @ConfigurationProperties(prefix = "app.support")
-public record SupportProperties(String azureEndpoint, String azureApiKey, String azureDeployment, String azureApiVersion,
+public record SupportProperties(String llmBaseUrl, String llmApiKey, String llmModel, int llmRequestsPerMinute,
+                                int llmRequestsPerDay, String azureEndpoint, String azureApiKey, String azureDeployment, String azureApiVersion,
                                 Duration llmTimeout, Duration paymentGrace, Duration acceptSla, Duration prepSla,
                                 Duration assignSla, int highDemandBacklog) {
 
     public SupportProperties {
         azureApiVersion = azureApiVersion == null || azureApiVersion.isBlank() ? "2024-10-21" : azureApiVersion;
         llmTimeout = llmTimeout == null ? Duration.ofSeconds(10) : llmTimeout;
+        llmRequestsPerMinute = llmRequestsPerMinute <= 0 ? 12 : llmRequestsPerMinute;
+        llmRequestsPerDay = llmRequestsPerDay <= 0 ? 450 : llmRequestsPerDay;
         paymentGrace = paymentGrace == null ? Duration.ofMinutes(5) : paymentGrace;
         acceptSla = acceptSla == null ? Duration.ofMinutes(5) : acceptSla;
         prepSla = prepSla == null ? Duration.ofMinutes(20) : prepSla;
@@ -31,6 +40,14 @@ public record SupportProperties(String azureEndpoint, String azureApiKey, String
     }
 
     public boolean llmConfigured() {
+        return openAiCompatibleConfigured() || azureConfigured();
+    }
+
+    public boolean openAiCompatibleConfigured() {
+        return notBlank(llmBaseUrl) && notBlank(llmApiKey) && notBlank(llmModel);
+    }
+
+    public boolean azureConfigured() {
         return notBlank(azureEndpoint) && notBlank(azureApiKey) && notBlank(azureDeployment);
     }
 

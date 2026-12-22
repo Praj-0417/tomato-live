@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 class SupportLlmGuardIT extends IntegrationTest {
 
     @MockitoBean
-    AzureOpenAiClient llm;
+    LlmClient llm;
 
     private JsonNode node(String json) {
         return TestApi.JSON.readTree(json);
@@ -30,6 +30,7 @@ class SupportLlmGuardIT extends IntegrationTest {
         var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
         String id = placedOrder(a);
         when(llm.enabled()).thenReturn(true);
+        when(llm.tryAcquire()).thenReturn(true);
         when(llm.chat(any(), any())).thenReturn(
                 node("{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{}\"}}]}"),
                 node("{\"role\":\"assistant\",\"content\":\"Your order has been placed and we are waiting for payment.\"}"));
@@ -47,6 +48,7 @@ class SupportLlmGuardIT extends IntegrationTest {
         var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
         String id = placedOrder(a);
         when(llm.enabled()).thenReturn(true);
+        when(llm.tryAcquire()).thenReturn(true);
         when(llm.chat(any(), any())).thenReturn(
                 node("{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{}\"}}]}"),
                 node("{\"role\":\"assistant\",\"content\":\"Good news, your order was delivered 5 minutes ago!\"}"));
@@ -64,6 +66,7 @@ class SupportLlmGuardIT extends IntegrationTest {
         var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
         String id = placedOrder(a);
         when(llm.enabled()).thenReturn(true);
+        when(llm.tryAcquire()).thenReturn(true);
         when(llm.chat(any(), any())).thenReturn(node("{\"role\":\"assistant\",\"content\":\"It is on the way!\"}"));
 
         var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "where is my order"),
@@ -77,6 +80,7 @@ class SupportLlmGuardIT extends IntegrationTest {
         var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
         String id = placedOrder(a);
         when(llm.enabled()).thenReturn(true);
+        when(llm.tryAcquire()).thenReturn(true);
         when(llm.chat(any(), any())).thenThrow(new IllegalStateException("timeout"));
 
         var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "why late"),
@@ -84,5 +88,19 @@ class SupportLlmGuardIT extends IntegrationTest {
 
         assertThat(r.get("source").asString()).isEqualTo("rules");
         assertThat(r.get("delay").get("reason").asString()).isEqualTo("PAYMENT_PENDING");
+    }
+
+    @Test
+    void exhaustedModelBudgetSkipsTheModelAndUsesRules() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        String id = placedOrder(a);
+        when(llm.enabled()).thenReturn(true);
+        when(llm.tryAcquire()).thenReturn(false);
+
+        var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "why late"),
+                a.customers().get(0).token()), 200).body();
+
+        assertThat(r.get("source").asString()).isEqualTo("rules");
+        org.mockito.Mockito.verify(llm, org.mockito.Mockito.never()).chat(any(), any());
     }
 }

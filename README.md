@@ -20,7 +20,10 @@ calls. Built for the India AI Open Round 2 brief ([docs/BRIEF.md](docs/BRIEF.md)
 | Dispatch never runs in a request | READY inserts a row in `dispatch_jobs`; a `@Scheduled` worker claims jobs with `FOR UPDATE SKIP LOCKED` (9 concurrent pollers tested) |
 | No duplicate orders | `Idempotency-Key` row + order insert + stored response in one transaction, keyed per user |
 | Payment is processed once | HMAC over the raw body, 300 s tolerance, event id primary key; replay → 409 `DUPLICATE_EVENT` |
-| No Postgres write per location ping | Redis GEO + last-seen ZSET; silent > 60 s → offline sweeper |
+| No Postgres write per location ping | Redis GEO + last-seen ZSET; no location ping for 60 s → offline (atomic Lua sweep) |
+| Customers pay what the items cost | Priced items set a floor; a lower `total` → 422 `TOTAL_MISMATCH` |
+| Money on a cancelled order is not kept silently | Payment after cancel, or cancel after payment → `payment_status = REFUND_REQUIRED` + timeline event |
+| Modules stay separate | Order publishes events; dispatch and tracking listen; ArchUnit fails the build on package cycles |
 
 ## Run locally
 
@@ -106,7 +109,11 @@ curl -s $B/api/support/orders/$OID/delay -H "Authorization: Bearer $CUST"
 ADMIN=$(curl -s -X POST $B/api/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"admin@tomato.local","password":"admin-pass-123"}' | jq -r .token)
 curl -s "$B/api/support/delays?all=true" -H "Authorization: Bearer $ADMIN"
+curl -s "$B/api/ops/surge?lat=12.9716&lng=77.5946" -H "Authorization: Bearer $ADMIN"   # bonus: surge level
 ```
+
+Offers in `GET /api/riders/{id}/offers` also carry `kind` (`SOLO`, or `BATCH` when the order would
+ride along with one the rider already has), `batched_with` and `expires_at`.
 
 ### Tracking events (SSE)
 
@@ -118,9 +125,9 @@ curl -s "$B/api/support/delays?all=true" -H "Authorization: Bearer $ADMIN"
 | `snapshot` | on connect | status, payment_status, rider_id, rider_location, eta_seconds |
 | `rider_assigned` | a rider accepted | rider_id, status |
 | `location` | every rider ping (~5 s) | lat, lng, eta_seconds, remaining_meters, speed_mps, speed_source |
-| `status` | every status change | status, rider_id |
+| `status` | every status change | status, rider_id; the stream ends after DELIVERED or CANCELLED |
 | `payment` | payment confirmed | payment_status |
-| `:heartbeat` comment | every 15 s | keeps proxies from closing the stream |
+| `:heartbeat` comment | every 15 s | keeps proxies from closing the stream (streams also end after 30 min; EventSource reconnects) |
 
 ETA = remaining route (rider → restaurant → customer before pickup, rider → customer after)
 × 1.3 road factor ÷ the rider's smoothed speed, falling back to a 20 km/h city average.
@@ -140,7 +147,7 @@ Every error has one shape, and every response carries `X-Request-Id`:
 | 403 | `FORBIDDEN` (wrong role or not your order) |
 | 404 | `NOT_FOUND`, `RESTAURANT_NOT_FOUND`, `ORDER_NOT_FOUND`, `OFFER_NOT_FOUND` |
 | 409 | `ILLEGAL_TRANSITION`, `PAYMENT_PENDING`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `ORDER_ALREADY_ASSIGNED`, `RIDER_AT_CAPACITY`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `CONCURRENT_UPDATE`, `EMAIL_TAKEN` |
-| 422 | `IDEMPOTENCY_KEY_REUSED`, `AMOUNT_MISMATCH` |
+| 422 | `IDEMPOTENCY_KEY_REUSED`, `AMOUNT_MISMATCH`, `TOTAL_MISMATCH` |
 | 429 | `RATE_LIMITED` (with `Retry-After`) |
 
 ## Order state machine
@@ -163,8 +170,13 @@ Admins can make any legal move. Anything else → 409 `ILLEGAL_TRANSITION`. Deta
   -Dexec.args="--base http://localhost:8080 --riders 100 --orders 200 --minutes 2"
 ```
 
-Last local stress run (prod compose stack): 100 riders, 300 orders in 2 minutes → 300 assigned and
-delivered, **0 double assignments, 0 capacity breaches**, READY → assigned p50 584 ms / p95 1.4 s.
+CI runs the simulator (30 riders, 90 orders) on every push against the real jar and checks the
+invariants in SQL. Last local stress run (prod compose stack, batching and surge on, 5% of offers
+ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and delivered,
+**0 double assignments, 0 capacity breaches**, READY → assigned p50 ≈ 0.5 s.
+
+`./mvnw verify`: 110 tests (52 unit, 58 integration), 86% instruction coverage
+(report in `target/site/jacoco-merged`).
 
 ## Feature status
 
@@ -172,17 +184,18 @@ delivered, **0 double assignments, 0 capacity breaches**, READY → assigned p50
 |---|---|---|
 | M1 Auth, roles, validation, one error format | Done | `auth`, `common` |
 | M2 State machine, idempotent creation | Done | `order`, `common/IdempotencyService` |
-| M3 Locations in Redis GEO, offline after 60 s | Done | `location` |
+| M3 Locations in Redis GEO, offline after 60 s | Done | `location`, `rider` |
 | M4 Dispatch: nearest rider, 30 s accept, race-safe | Done | `dispatch` |
 | M5 Live tracking (SSE) with ETA | Done | `tracking` |
 | M6 Signed webhook, idempotent, accept only after payment | Done | `payment` |
-| M7 AI support via tool calls + delay classifier | Done (Azure OpenAI when configured, deterministic fallback otherwise) | `support` |
+| M7 AI support via tool calls + delay classifier | Done (any OpenAI-compatible model such as Gemini, or Azure OpenAI, when configured; deterministic fallback otherwise) | `support` |
 | Eval hook `POST /api/eval/actors` | Done (only when `EVAL_ENABLED=true`) | `eval` |
 | G1 Integration tests for dispatch races | Done | `src/test/.../dispatch` |
 | G2 Simulator (200 orders, 100 moving riders) | Done | `src/test/.../sim/Simulator.java` |
 | Bonus: rate limiting | Done | `common/RateLimitInterceptor` |
-| Bonus: surge-aware assignment, batching | Not yet | `RiderSelectionStrategy` is the extension point |
-| Live deployment | Pending VM setup | `deploy/`, `.github/workflows/deploy.yml` |
+| Bonus: surge-aware assignment | Done ([ADR 0009](docs/adr/0009-batching-and-surge.md)) | `dispatch/SurgeMonitor`, `SurgeAwareStrategy`, `GET /api/ops/surge` |
+| Bonus: batching 2 orders on one route | Done ([ADR 0009](docs/adr/0009-batching-and-surge.md)) | `dispatch/SurgeAwareStrategy` |
+| Live deployment | In progress (CI builds the image and ships it to the VM) | `deploy/`, `.github/workflows/deploy.yml` |
 
 ## AI usage log
 
@@ -191,3 +204,5 @@ delivered, **0 double assignments, 0 capacity breaches**, READY → assigned p50
 | 2026-12-21 | Claude Code (Opus) | Agent team setup (AGENTS.md, subagents, hooks) | Wrote the orchestration prompt, stack and non-negotiables |
 | 2026-12-21 | Claude Code (Opus) | Schema, auth, orders, idempotency, webhook, dispatch, tracking, support, tests, deploy files | Chose the stack and the 3-UPDATE accept design up front; chose 409 for replayed webhooks after Claude flagged the brief's wording |
 | 2026-12-21 | Claude subagents | Concurrency, security and spec reviews; docs drafts | Findings fixed: worker deadlock on rider locks, cancel-vs-offer race, placeholder secrets, query-token scope |
+| 2026-12-21 | Claude (separate review session) | Harsh tech-lead review with probe tests | Asked for the review; all 9 major findings were fixed (offline = no location ping, price floor, refund flag, SSE shutdown and ordering, self-healing tracking, logging, module cycles, missing tests) |
+| 2026-12-22 | Claude Code (Opus) | Minor review fixes, CI simulator, coverage, batching + surge bonus | Asked for everything except the live deploy; trade-offs Claude chose are recorded in ADRs 0002, 0007 and 0009 |

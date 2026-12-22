@@ -21,8 +21,17 @@ is one-way (server → client), passes through Caddy, and the app may run as N i
 - **Auth:** a Bearer header, or `?access_token=` **only on the track route**, because
   `EventSource` cannot set headers (`SecurityConfig.TRACK_PATH`). Every other route ignores the
   query token (`LenientInputIT.queryTokenOnlyWorksOnTheTrackRoute`).
-- **Keep-alive:** a `:heartbeat` comment every 15 s. Emitters have no timeout, and
-  `spring.mvc.async.request-timeout: -1`.
+- **Keep-alive:** a `:heartbeat` comment every 15 s.
+- **Lifecycle:** a stream completes after the DELIVERED or CANCELLED status event, after
+  `TRACKING_STREAM_TIMEOUT` (30 min; `EventSource` reconnects by itself and gets a fresh
+  snapshot), and on `ContextClosedEvent`, before the web server's graceful shutdown waits for
+  active requests. Without that, one open stream made every shutdown hang until it was killed.
+- **Ordering and threads:** the Redis listener runs on the subscription thread and only hands
+  each message to one of a fixed set of single-thread "stripes", chosen by order id. Events for
+  one order stay in order, the thread count is fixed, and each stripe's queue is bounded (the
+  oldest events are dropped and counted if a stripe falls 10,000 behind). The stream is
+  registered before the snapshot is built and the snapshot goes through the same stripe, so no
+  event falls between the two.
 - **Proxy:** Caddy `flush_interval -1` and **no `encode`** directive, since compression buffers
   SSE (caddy#6293). The app also sends `X-Accel-Buffering: no` and `Cache-Control: no-cache`.
 

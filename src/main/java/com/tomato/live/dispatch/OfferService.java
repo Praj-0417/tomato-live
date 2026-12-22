@@ -9,6 +9,7 @@ import com.tomato.live.common.Json;
 import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderRow;
 import com.tomato.live.tracking.TrackingState;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,12 +62,13 @@ public class OfferService {
         this.json = json;
     }
 
-    public record OfferSummary(UUID offerId, UUID orderId) {
+    /** {@code offer_id} and {@code order_id} as the brief names them; the rest is extra context. */
+    public record OfferSummary(UUID offerId, UUID orderId, String kind, UUID batchedWith, OffsetDateTime expiresAt) {
     }
 
     public List<OfferSummary> pending(CurrentUser me, UUID riderId) {
         assertSelfOrAdmin(me, riderId);
-        return offers.pendingForRider(riderId).stream().map(p -> new OfferSummary(p.offerId(), p.orderId())).toList();
+        return offers.pendingForRider(riderId).stream().map(p -> new OfferSummary(p.offerId(), p.orderId(), p.kind(), p.batchedWith(), p.expiresAt())).toList();
     }
 
     public Map<String, Object> accept(CurrentUser me, UUID riderId, UUID offerId) {

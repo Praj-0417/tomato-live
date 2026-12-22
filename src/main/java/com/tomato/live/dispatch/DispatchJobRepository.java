@@ -66,6 +66,13 @@ public class DispatchJobRepository {
                 WHERE id = ? AND status = 'RUNNING'""", seconds, note, jobId);
     }
 
+    /** False once the job was closed (order cancelled or assigned) after a worker claimed it. */
+    public boolean isOpen(long jobId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM dispatch_jobs WHERE id = ? AND status IN ('PENDING', 'RUNNING'))",
+                Boolean.class, jobId));
+    }
+
     /** A rider came online: jobs backing off for lack of riders run on the next poll. */
     public int wakeJobsWaitingForRiders() {
         return jdbc.update("""
@@ -74,7 +81,8 @@ public class DispatchJobRepository {
     }
 
     public void complete(long jobId) {
-        jdbc.update("UPDATE dispatch_jobs SET status = 'DONE', locked_until = NULL, updated_at = now() WHERE id = ?", jobId);
+        jdbc.update("UPDATE dispatch_jobs SET status = 'DONE', locked_until = NULL, updated_at = now() "
+                + "WHERE id = ? AND status IN ('PENDING', 'RUNNING')", jobId);
     }
 
     /** Closes the open job for an order (assigned or cancelled). */

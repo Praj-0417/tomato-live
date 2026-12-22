@@ -59,6 +59,11 @@ app:
     max-retry-delay-seconds: 15
     offline-after-seconds: 60
   support:
+    llm-base-url: ${LLM_BASE_URL:}
+    llm-api-key: ${LLM_API_KEY:}
+    llm-model: ${LLM_MODEL:}
+    llm-requests-per-minute: ${LLM_REQUESTS_PER_MINUTE:12}
+    llm-requests-per-day: ${LLM_REQUESTS_PER_DAY:450}
     azure-endpoint: ${AZURE_OPENAI_ENDPOINT:}
     azure-api-key: ${AZURE_OPENAI_API_KEY:}
     azure-deployment: ${AZURE_OPENAI_DEPLOYMENT:}

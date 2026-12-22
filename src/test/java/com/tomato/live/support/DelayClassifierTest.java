@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 class DelayClassifierTest {
 
-    final DelayClassifier c = new DelayClassifier(new SupportProperties(null, null, null, null, null, null, null, null, null, 20));
+    final DelayClassifier c = new DelayClassifier(new SupportProperties(null, null, null, 0, 0, null, null, null, null, null, null, null, null, null, 20));
     final OffsetDateTime now = OffsetDateTime.now();
 
     OrderRow order(OrderStatus s, String payment, UUID rider, int minutesAgo) {

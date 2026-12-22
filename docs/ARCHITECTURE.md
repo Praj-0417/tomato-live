@@ -32,7 +32,7 @@ flowchart LR
     PG[("PostgreSQL 16<br/>orders, offers, jobs, keys")]
     RD[("Redis 7<br/>GEO, last-seen, pub/sub")]
   end
-  AOAI["Azure OpenAI (optional)"]
+  AOAI["LLM: OpenAI-compatible e.g. Gemini, or Azure OpenAI (optional)"]
 
   CU & RE & RI & PP & GR --> CADDY --> APP
   ORDER -->|"CAS status, events, enqueue job"| PG
@@ -339,17 +339,22 @@ instance on one VM, which is what the brief needs.
 
 ## AI support
 
-`support` package: `SupportController`, `SupportService`, `SupportTools`, `DelayClassifier`, `AzureOpenAiClient`.
+`support` package: `SupportController`, `SupportService`, `SupportTools`, `DelayClassifier`, `LlmClient`.
 - `POST /api/support/ask` `{"order_id", "question"}` answers "where is my order?" and "why is it late?".
   The only data source is four read-only tools: `get_order`, `get_order_timeline` (the
   `order_events` table), `get_rider_location` (Redis `rider:{id}:loc`) and `get_eta`
   (`EtaCalculator`). Each tool re-checks that the caller may see the order.
-- With `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_DEPLOYMENT` set, the
-  model chooses tools via Azure OpenAI tool calling (max 4 rounds, 10 s timeout). The answer
+- With an LLM configured, the model chooses tools via chat-completions tool calling (max 4
+  rounds, 10 s timeout). `LlmClient` speaks to any OpenAI-compatible API (`LLM_BASE_URL`,
+  `LLM_API_KEY` as a Bearer token, `LLM_MODEL`; the live site uses Google Gemini's free tier) or,
+  if those are unset, Azure OpenAI (`AZURE_OPENAI_*`). Each model call is budgeted app-wide
+  through Redis (`LLM_REQUESTS_PER_MINUTE`, `LLM_REQUESTS_PER_DAY`), and a 429 pauses the model
+  for its Retry-After; over budget the deterministic answer is used. The assistant message is
+  sent back unmodified so Gemini 3 gets its tool-call thought signature back (ADR 0010). The answer
   is then checked: if it asserts a status the order has never had (e.g. "delivered" for a
   PLACED order), or no `get_order` call was made, it is discarded and the deterministic answer is
   returned (`source: "rules_after_llm_rejected"` / `"rules"`). Any LLM error also falls back.
-- Without Azure config the deterministic path answers from the same four tool results.
+- Without an LLM configured the deterministic path answers from the same four tool results.
 - Every response carries `tools_used` (name, arguments, result), `order_status` and the
   `delay` classification, so an answer can be audited against real data.
 - Rule-based delay classifier (`DelayClassifier`): `PAYMENT_PENDING` (unpaid > 5 min),
