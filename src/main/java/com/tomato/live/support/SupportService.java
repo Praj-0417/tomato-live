@@ -33,11 +33,11 @@ import org.springframework.beans.factory.annotation.Value;
 /**
  * "Where is my order?" / "Why is it late?" answered only from tool results.
  *
- * <p>Two paths, same tools. With Azure OpenAI configured, the model chooses which of
+ * <p>Two paths, same tools. With an LLM configured (any OpenAI-compatible API, or Azure OpenAI), the model chooses which of
  * the four tools to call and writes the answer; the answer is then checked against
  * the real status (and the statuses the order has actually passed through). If it
  * mentions any other status, or the call fails, the deterministic answer is returned
- * instead. Without Azure config the deterministic path is used directly. Either way
+ * instead. Without one, the deterministic path is used directly. Either way
  * the response lists every tool call and its result, so the answer is auditable.
  */
 @Service
@@ -57,13 +57,13 @@ public class SupportService {
 
     private final SupportTools tools;
     private final DelayClassifier classifier;
-    private final AzureOpenAiClient llm;
+    private final LlmClient llm;
     private final OrderRepository orders;
     private final RiderPresence presence;
     private final Json json;
     private final long offlineAfterMillis;
 
-    public SupportService(SupportTools tools, DelayClassifier classifier, AzureOpenAiClient llm, OrderRepository orders,
+    public SupportService(SupportTools tools, DelayClassifier classifier, LlmClient llm, OrderRepository orders,
                           RiderPresence presence, Json json,
                           @Value("${app.location.offline-after-seconds:60}")
                           long offlineAfterSeconds) {
@@ -181,9 +181,14 @@ public class SupportService {
 
         List<ToolUse> used = new ArrayList<>();
         for (int round = 0; round < MAX_LLM_ROUNDS; round++) {
+            if (!llm.tryAcquire()) {
+                log.info("LLM budget exhausted or provider paused; using deterministic answer for order {}", o.id());
+                return null;
+            }
             JsonNode msg = llm.chat(messages, toolSchemas());
             JsonNode calls = msg.path("tool_calls");
             if (calls.isArray() && !calls.isEmpty()) {
+                // sent back unmodified: Gemini 3 needs the tool call's thought signature in the next request
                 messages.add(json.mapper().convertValue(msg, Map.class));
                 for (JsonNode call : calls) {
                     String name = call.path("function").path("name").asString("");

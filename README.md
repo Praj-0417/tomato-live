@@ -188,7 +188,7 @@ ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and de
 | M4 Dispatch: nearest rider, 30 s accept, race-safe | Done | `dispatch` |
 | M5 Live tracking (SSE) with ETA | Done | `tracking` |
 | M6 Signed webhook, idempotent, accept only after payment | Done | `payment` |
-| M7 AI support via tool calls + delay classifier | Done (Azure OpenAI when configured, deterministic fallback otherwise) | `support` |
+| M7 AI support via tool calls + delay classifier | Done (any OpenAI-compatible model such as Gemini, or Azure OpenAI, when configured; deterministic fallback otherwise) | `support` |
 | Eval hook `POST /api/eval/actors` | Done (only when `EVAL_ENABLED=true`) | `eval` |
 | G1 Integration tests for dispatch races | Done | `src/test/.../dispatch` |
 | G2 Simulator (200 orders, 100 moving riders) | Done | `src/test/.../sim/Simulator.java` |
