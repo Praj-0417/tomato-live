@@ -63,6 +63,9 @@ not shell. `.env` is git-ignored and Docker-ignored, so never commit it. Set eve
 | `AZURE_OPENAI_API_KEY` | optional | Key 1 of that resource. |
 | `AZURE_OPENAI_DEPLOYMENT` | optional | Your model deployment name. If any of the AI values are empty, support uses its deterministic fallback. |
 | `AZURE_OPENAI_API_VERSION` | `2024-10-21` | |
+| `LLM_BASE_URL` | optional | Any OpenAI-compatible endpoint; takes priority over the Azure values when all three `LLM_*` are set. Gemini: `https://generativelanguage.googleapis.com/v1beta/openai`. |
+| `LLM_API_KEY` | optional | For Gemini, a free key from Google AI Studio. |
+| `LLM_MODEL` | optional | e.g. `gemini-3.5-flash-lite`. |
 | `SPRING_PROFILES_ACTIVE` | `prod` | `prod,spike` turns on the `/spike/*` checks (§8). |
 | `JAVA_OPTS` | `-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError` | See §9. |
 
