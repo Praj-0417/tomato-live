@@ -49,17 +49,9 @@ sudo chown -R "$USER:$USER" /opt/tomato
 line='30 21 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1'
 { crontab -l 2>/dev/null | grep -vF /opt/tomato/deploy/backup.sh || true; echo "$line"; } | crontab -
 
-step "Deploy key for GitHub Actions"
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-[ -f ~/.ssh/tomato_deploy ] || ssh-keygen -q -t ed25519 -N "" -C tomato-deploy -f ~/.ssh/tomato_deploy
-touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
-grep -qxF "$(cat ~/.ssh/tomato_deploy.pub)" ~/.ssh/authorized_keys || cat ~/.ssh/tomato_deploy.pub >> ~/.ssh/authorized_keys
-
 step "Result"
 docker --version
 docker compose version
 swapon --show
 sudo ufw status
 sudo fail2ban-client status sshd
-echo "SSH_USER is $USER. The private key for the SSH_KEY secret is ~/.ssh/tomato_deploy:"
-echo "copy it straight into GitHub, then delete it here. Log out and in for the docker group."
