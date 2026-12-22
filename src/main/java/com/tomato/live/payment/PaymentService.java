@@ -14,10 +14,10 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
  * Processes verified payment webhooks exactly once per event id.
@@ -36,20 +36,20 @@ public class PaymentService {
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     private final WebhookSignatureVerifier verifier;
-    private final JdbcTemplate jdbc;
+    private final PaymentRepository payments;
     private final OrderRepository orders;
     private final TransactionTemplate tx;
     private final Json json;
     private final TrackingState tracking;
     private final boolean rejectDuplicates;
 
-    public PaymentService(WebhookSignatureVerifier verifier, JdbcTemplate jdbc, OrderRepository orders,
+    public PaymentService(WebhookSignatureVerifier verifier, PaymentRepository payments, OrderRepository orders,
                           TransactionTemplate tx, Json json, TrackingState tracking,
-                          @org.springframework.beans.factory.annotation.Value("${app.payment.reject-replays:true}")
+                          @Value("${app.payment.reject-replays:true}")
                           boolean rejectDuplicates) {
         this.rejectDuplicates = rejectDuplicates;
         this.verifier = verifier;
-        this.jdbc = jdbc;
+        this.payments = payments;
         this.orders = orders;
         this.tx = tx;
         this.json = json;
@@ -81,10 +81,8 @@ public class PaymentService {
         return tx.execute(s -> {
             OrderRow order = orders.find(event.orderId()).orElseThrow(
                     () -> new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order in webhook does not exist"));
-            int inserted = jdbc.update("""
-                    INSERT INTO payment_events (event_id, order_id, type, amount) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (event_id) DO NOTHING""", event.id(), event.orderId(), event.type(), event.amount());
-            if (inserted == 0) {
+            boolean inserted = payments.recordEvent(event.id(), event.orderId(), event.type(), event.amount());
+            if (!inserted) {
                 if (rejectDuplicates) {
                     throw new ApiException(HttpStatus.CONFLICT, "DUPLICATE_EVENT",
                             "Event already processed; replay rejected and nothing changed",
@@ -97,14 +95,7 @@ public class PaymentService {
                         "Paid amount does not match the order total",
                         Map.of("expected", order.total(), "received", event.amount()));
             }
-            // The row lock taken by this UPDATE serialises it with a concurrent cancel's CAS.
-            String newStatus = jdbc.query("""
-                    UPDATE orders
-                    SET payment_status = CASE WHEN status = 'CANCELLED' THEN 'REFUND_REQUIRED' ELSE 'PAID' END,
-                        updated_at = now()
-                    WHERE id = ? AND payment_status = 'PENDING'
-                    RETURNING payment_status""", (rs, i) -> rs.getString(1), event.orderId())
-                    .stream().findFirst().orElse(null);
+            String newStatus = payments.markPaidOrRefundRequired(event.orderId()).orElse(null);
             if ("PAID".equals(newStatus)) {
                 orders.addEvent(event.orderId(), "PAYMENT_SUCCEEDED", null, null, null, "PAYMENT_PROVIDER",
                         json.write(Map.of("event_id", event.id(), "amount", event.amount())));

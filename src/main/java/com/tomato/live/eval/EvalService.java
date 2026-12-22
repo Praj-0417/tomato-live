@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import com.tomato.live.rider.RiderCameOnline;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -31,13 +33,16 @@ public class EvalService {
     private final AuthProperties authProps;
     private final RiderPresence presence;
 
+    private final ApplicationEventPublisher events;
+
     public EvalService(JdbcTemplate jdbc, TransactionTemplate tx, TokenService tokens, AuthProperties authProps,
-                       RiderPresence presence) {
+                       RiderPresence presence, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.tokens = tokens;
         this.authProps = authProps;
         this.presence = presence;
+        this.events = events;
     }
 
     public ActorsResponse create(ActorsRequest req) {
@@ -78,6 +83,9 @@ public class EvalService {
                 long now = System.currentTimeMillis();
                 for (int i = 0; i < riders.size(); i++) {
                     presence.record(riders.get(i).id(), riderPoints.get(i)[0], riderPoints.get(i)[1], now, null);
+                }
+                if (!riders.isEmpty()) {
+                    events.publishEvent(new RiderCameOnline(riders.get(0).id())); // wake orders waiting for riders
                 }
             });
             return new ActorsResponse(riders, restaurants, customers);

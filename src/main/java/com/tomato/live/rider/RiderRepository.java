@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Optional;
 
 /** Rider capacity counters and presence flags. */
 @Repository
@@ -42,18 +45,18 @@ public class RiderRepository {
      * READ COMMITTED each statement takes a fresh snapshot, so the count is taken after
      * the lock and sees offers committed by whoever held it before us.
      */
-    public java.util.Optional<Load> tryLockAndLoad(UUID id) {
+    public Optional<Load> tryLockAndLoad(UUID id) {
         // SKIP LOCKED: if another worker or an accept holds this rider, move on to the next
         // candidate instead of waiting; two workers can then never deadlock on rider rows.
         var rows = jdbc.queryForList("SELECT capacity, active_orders FROM riders WHERE id = ? FOR UPDATE SKIP LOCKED", id);
         if (rows.isEmpty()) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         var row = rows.get(0);
         Integer pending = jdbc.queryForObject("""
                 SELECT count(*)::int FROM offers WHERE rider_id = ? AND status = 'PENDING' AND expires_at > now()""",
                 Integer.class, id);
-        return java.util.Optional.of(new Load(id, (Integer) row.get("capacity"), (Integer) row.get("active_orders"),
+        return Optional.of(new Load(id, (Integer) row.get("capacity"), (Integer) row.get("active_orders"),
                 pending == null ? 0 : pending));
     }
 
@@ -80,13 +83,13 @@ public class RiderRepository {
      * @param sweptAt when Redis dropped these riders; a rider who came back online after
      *                that (a ping raced the sweep) keeps its ONLINE row
      */
-    public int markOffline(Collection<UUID> ids, java.time.Instant sweptAt) {
+    public int markOffline(Collection<UUID> ids, Instant sweptAt) {
         if (ids.isEmpty()) {
             return 0;
         }
         return jdbc.update("UPDATE riders SET status = 'OFFLINE', status_at = now() "
                         + "WHERE id = ANY (?) AND status <> 'OFFLINE' AND status_at < ?",
-                ids.toArray(new UUID[0]), java.sql.Timestamp.from(sweptAt));
+                ids.toArray(new UUID[0]), Timestamp.from(sweptAt));
     }
 
     public boolean exists(UUID id) {

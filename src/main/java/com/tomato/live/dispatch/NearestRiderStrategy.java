@@ -37,9 +37,12 @@ public class NearestRiderStrategy implements RiderSelectionStrategy {
         long now = System.currentTimeMillis();
         long offlineMs = props.offlineAfterSeconds() * 1000L;
         for (double radiusKm : props.radiiKm()) {
+            List<RiderPresence.Nearby> nearby = presence.nearest(lat, lng, radiusKm, props.searchLimit());
+            Set<UUID> online = presence.onlineAmong(nearby.stream().map(RiderPresence.Nearby::riderId).toList(),
+                    now, offlineMs);
             Map<UUID, Double> found = new LinkedHashMap<>();
-            for (RiderPresence.Nearby n : presence.nearest(lat, lng, radiusKm, props.searchLimit())) {
-                if (presence.isOnline(n.riderId(), now, offlineMs)) {
+            for (RiderPresence.Nearby n : nearby) {
+                if (online.contains(n.riderId())) {
                     found.put(n.riderId(), n.distanceMeters());
                 }
             }

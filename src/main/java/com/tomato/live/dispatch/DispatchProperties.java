@@ -11,12 +11,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param pollIntervalMs     worker poll interval
  * @param batchSize          jobs claimed per poll
  * @param leaseSeconds       how long a claimed job is owned before another worker may take it
- * @param retryDelaySeconds  wait before searching again when nobody is available
+ * @param retryDelaySeconds  first wait before searching again when nobody is available; doubles per
+ *                           attempt up to {@code maxRetryDelaySeconds}. A rider coming online wakes
+ *                           waiting jobs at once, so the backoff never delays a real match
+ * @param maxRetryDelaySeconds cap of that backoff
  * @param offlineAfterSeconds rider counts as offline after this much silence
  */
 @ConfigurationProperties(prefix = "app.dispatch")
 public record DispatchProperties(List<Double> radiiKm, int searchLimit, int offerTtlSeconds, long pollIntervalMs,
-                                 int batchSize, int leaseSeconds, double retryDelaySeconds, int offlineAfterSeconds) {
+                                 int batchSize, int leaseSeconds, double retryDelaySeconds, double maxRetryDelaySeconds,
+                                 int offlineAfterSeconds) {
 
     public DispatchProperties {
         radiiKm = radiiKm == null || radiiKm.isEmpty() ? List.of(1.0, 2.0, 4.0, 8.0) : List.copyOf(radiiKm);
@@ -26,6 +30,13 @@ public record DispatchProperties(List<Double> radiiKm, int searchLimit, int offe
         batchSize = batchSize <= 0 ? 20 : batchSize;
         leaseSeconds = leaseSeconds <= 0 ? 15 : leaseSeconds;
         retryDelaySeconds = retryDelaySeconds <= 0 ? 2 : retryDelaySeconds;
+        maxRetryDelaySeconds = maxRetryDelaySeconds <= 0 ? 15 : Math.max(maxRetryDelaySeconds, retryDelaySeconds);
         offlineAfterSeconds = offlineAfterSeconds <= 0 ? 60 : offlineAfterSeconds;
+    }
+
+    /** Exponential backoff for "no rider available": retry, 2×, 4×, 8×, 16×, capped. */
+    public double noRiderDelaySeconds(int attempts) {
+        int doublings = Math.max(0, Math.min(attempts - 1, 4));
+        return Math.min(retryDelaySeconds * (1 << doublings), maxRetryDelaySeconds);
     }
 }

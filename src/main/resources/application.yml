@@ -25,7 +25,10 @@ spring:
 
 server:
   port: ${PORT:8080}
-  forward-headers-strategy: framework
+  # Tomcat's RemoteIpValve: X-Forwarded-For is trusted only from private-range proxies
+  # (Tomcat's default internal-proxies: 10/8, 172.16/12, 192.168/16, 127/8), i.e. Caddy on the
+  # compose network. A client that reaches 8080 directly cannot spoof its IP for rate limits.
+  forward-headers-strategy: native
   shutdown: graceful
 
 app:
@@ -53,6 +56,7 @@ app:
     batch-size: 20
     lease-seconds: 15
     retry-delay-seconds: 2
+    max-retry-delay-seconds: 15
     offline-after-seconds: 60
   support:
     azure-endpoint: ${AZURE_OPENAI_ENDPOINT:}
@@ -64,6 +68,10 @@ app:
     enabled: ${RATE_LIMIT_ENABLED:true}
     support-per-minute: ${SUPPORT_RATE_LIMIT_PER_MINUTE:10}
     global-per-minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE:3000}
+  retention:
+    idempotency-keys: ${IDEMPOTENCY_KEY_RETENTION:7d}   # a retry after this creates a new order
+    closed-jobs: 1d
+    dead-offers: 7d
   tracking:
     city-speed-kmh: ${CITY_SPEED_KMH:20}
     stream-timeout: ${TRACKING_STREAM_TIMEOUT:30m}   # EventSource reconnects by itself

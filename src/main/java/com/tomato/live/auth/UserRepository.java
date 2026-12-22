@@ -4,6 +4,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 
 /** Users, restaurants and riders rows. */
 @Repository
@@ -42,7 +44,7 @@ public class UserRepository {
         return jdbc.query("SELECT * FROM users WHERE id = ?", (rs, i) -> map(rs), id).stream().findFirst();
     }
 
-    private static UserRow map(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static UserRow map(ResultSet rs) throws SQLException {
         return new UserRow(rs.getObject("id", UUID.class), Role.valueOf(rs.getString("role")), rs.getString("name"),
                 rs.getString("email"), rs.getString("password_hash"), (Double) rs.getObject("home_lat"),
                 (Double) rs.getObject("home_lng"));

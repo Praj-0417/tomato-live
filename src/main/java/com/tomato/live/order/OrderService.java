@@ -21,6 +21,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -40,7 +42,7 @@ public class OrderService {
     /** Price used for an item sent without one (there is no menu service in scope). */
     public static final BigDecimal DEFAULT_ITEM_PRICE = new BigDecimal("100.00");
 
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OrderService.class);
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orders;
     private final UserRepository users;
@@ -198,13 +200,13 @@ public class OrderService {
                 events.publishEvent(new OrderEvents.Cancelling(id)); // dispatch locks its offers first
             }
 
-            Optional<Optional<UUID>> result = orders.transition(id, from, target, requirePaid,
+            Optional<OrderRepository.Transitioned> result = orders.transition(id, from, target, requirePaid,
                     riderMove && me.is(Role.RIDER) ? me.id() : null, target == OrderStatus.PICKED_UP);
             if (result.isEmpty()) {
                 throw ApiException.conflict("CONCURRENT_UPDATE",
                         "The order changed while processing this request; fetch it and retry");
             }
-            UUID riderId = result.get().orElse(null);
+            UUID riderId = result.get().riderId();
 
             // dispatch enqueues/cancels jobs and offers and releases rider slots; tracking
             // updates Redis and SSE after commit

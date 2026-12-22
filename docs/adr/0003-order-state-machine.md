@@ -38,3 +38,12 @@ checks in memory exist only to give precise error codes; the database decides.
 - Paying never accepts the order on its own: the restaurant still has to accept. Two racing
   transitions cannot both win (one gets `CONCURRENT_UPDATE`).
 - Every change appends to `order_events`. This feeds tracking, AI support and the delay classifier.
+
+## Reading of "accept the order only after payment succeeds"
+
+The brief could mean either "the system moves PLACED → ACCEPTED by itself when payment
+succeeds" or "the restaurant cannot accept until payment succeeds". We implement the second:
+accepting is the restaurant's decision (it may be closed or out of stock), so payment is a
+precondition enforced in the same compare-and-set (`AND payment_status = 'PAID'`), and an early
+accept gets 409 `PAYMENT_PENDING`. Payment arriving for a cancelled order, or a cancel after
+payment, flags the order `REFUND_REQUIRED` instead of keeping the money silently.

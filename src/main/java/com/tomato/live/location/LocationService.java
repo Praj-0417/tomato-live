@@ -20,7 +20,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.tomato.live.rider.RiderCameOnline;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 /**
@@ -42,15 +44,17 @@ public class LocationService {
     private final RiderPresence presence;
     private final RiderRepository riders;
     private final OrderRepository orders;
+    private final ApplicationEventPublisher events;
     private final TrackingState tracking;
     private final EtaCalculator eta;
     private final long offlineAfterMillis;
 
     public LocationService(RiderPresence presence, RiderRepository riders, OrderRepository orders, TrackingState tracking,
-                           EtaCalculator eta, @Value("${app.location.offline-after-seconds:60}") long offlineAfterSeconds) {
+                           EtaCalculator eta, ApplicationEventPublisher events, @Value("${app.location.offline-after-seconds:60}") long offlineAfterSeconds) {
         this.presence = presence;
         this.riders = riders;
         this.orders = orders;
+        this.events = events;
         this.tracking = tracking;
         this.eta = eta;
         this.offlineAfterMillis = offlineAfterSeconds * 1000;
@@ -69,6 +73,7 @@ public class LocationService {
 
         if (lastSeen == null || now - lastSeen.longValue() > offlineAfterMillis) {
             riders.markOnline(riderId); // rare: only on offline → online
+            events.publishEvent(new RiderCameOnline(riderId));
         }
 
         Set<String> carried = tracking.ordersOfRider(riderId);

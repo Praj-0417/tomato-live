@@ -20,6 +20,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Component;
+import java.util.HashSet;
 
 /**
  * All rider location state lives in Redis; Postgres is not written per ping.
@@ -130,9 +131,24 @@ public class RiderPresence {
             return ids
             """, List.class);
 
-    public boolean isOnline(UUID riderId, long nowMillis, long offlineAfterMillis) {
-        Double seen = lastSeenMillis(riderId);
-        return seen != null && nowMillis - seen.longValue() <= offlineAfterMillis;
+    /**
+     * The subset of {@code candidates} that pinged within {@code offlineAfterMillis}: one
+     * ZMSCORE round trip for the whole list instead of one ZSCORE per rider.
+     */
+    public Set<UUID> onlineAmong(List<UUID> candidates, long nowMillis, long offlineAfterMillis) {
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        List<Double> scores = redis.opsForZSet().score(LAST_SEEN_KEY,
+                candidates.stream().map(UUID::toString).toArray());
+        Set<UUID> online = new HashSet<>();
+        for (int i = 0; i < candidates.size(); i++) {
+            Double seen = scores == null ? null : scores.get(i);
+            if (seen != null && nowMillis - seen.longValue() <= offlineAfterMillis) {
+                online.add(candidates.get(i));
+            }
+        }
+        return online;
     }
 
 }

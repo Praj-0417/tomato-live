@@ -4,7 +4,11 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -63,14 +67,18 @@ public class OrderRepository {
      * @param requiredRider  add "AND rider_id = ?" (rider acting on their own order)
      * @param requireRider   add "AND rider_id IS NOT NULL"
      */
-    public Optional<Optional<UUID>> transition(UUID id, OrderStatus from, OrderStatus to, boolean requirePaid,
+    /** A successful compare-and-set; {@code riderId} is the assigned rider at that moment, or null. */
+    public record Transitioned(UUID riderId) {
+    }
+
+    public Optional<Transitioned> transition(UUID id, OrderStatus from, OrderStatus to, boolean requirePaid,
                                                UUID requiredRider, boolean requireRider) {
         StringBuilder sql = new StringBuilder("UPDATE orders SET status = ?, updated_at = now()");
         if (to.timestampColumn() != null) {
             sql.append(", ").append(to.timestampColumn()).append(" = now()");
         }
         sql.append(" WHERE id = ? AND status = ?");
-        List<Object> args = new java.util.ArrayList<>(List.of(to.name(), id, from.name()));
+        List<Object> args = new ArrayList<>(List.of(to.name(), id, from.name()));
         if (requirePaid) {
             sql.append(" AND payment_status = 'PAID'");
         }
@@ -82,8 +90,8 @@ public class OrderRepository {
             sql.append(" AND rider_id IS NOT NULL");
         }
         sql.append(" RETURNING rider_id");
-        List<Optional<UUID>> rows = jdbc.query(sql.toString(),
-                (rs, i) -> Optional.ofNullable(rs.getObject("rider_id", UUID.class)), args.toArray());
+        List<Transitioned> rows = jdbc.query(sql.toString(),
+                (rs, i) -> new Transitioned(rs.getObject("rider_id", UUID.class)), args.toArray());
         return rows.stream().findFirst();
     }
 
@@ -121,14 +129,14 @@ public class OrderRepository {
     }
 
     /** Events for many orders in one query (avoids N+1 in the delay view). */
-    public java.util.Map<UUID, List<EventRow>> eventsFor(java.util.Collection<UUID> orderIds) {
-        java.util.Map<UUID, List<EventRow>> out = new java.util.HashMap<>();
+    public Map<UUID, List<EventRow>> eventsFor(Collection<UUID> orderIds) {
+        Map<UUID, List<EventRow>> out = new HashMap<>();
         if (orderIds.isEmpty()) {
             return out;
         }
         jdbc.query("SELECT * FROM order_events WHERE order_id = ANY (?) ORDER BY id", rs -> {
             UUID id = rs.getObject("order_id", UUID.class);
-            out.computeIfAbsent(id, k -> new java.util.ArrayList<>()).add(new EventRow(rs.getLong("id"), rs.getString("type"),
+            out.computeIfAbsent(id, k -> new ArrayList<>()).add(new EventRow(rs.getLong("id"), rs.getString("type"),
                     rs.getString("from_status"), rs.getString("to_status"), rs.getObject("actor_id", UUID.class),
                     rs.getString("actor_role"), rs.getString("data"), rs.getObject("created_at", OffsetDateTime.class)));
         }, (Object) orderIds.toArray(new UUID[0]));

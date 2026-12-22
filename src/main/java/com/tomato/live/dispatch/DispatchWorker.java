@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.util.UUID;
 
 /**
  * Consumer side of the dispatch queue. Runs on a scheduler thread, never inside an
@@ -66,7 +67,7 @@ public class DispatchWorker {
     @Scheduled(fixedDelayString = "${app.dispatch.expiry-sweep-ms:1000}")
     public void expireOffers() {
         try {
-            List<java.util.UUID> orderIds = tx.execute(s -> offers.expireDue(500));
+            List<UUID> orderIds = tx.execute(s -> offers.expireDue(500));
             if (orderIds != null) {
                 orderIds.forEach(jobs::wakeNow);
             }
