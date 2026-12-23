@@ -37,7 +37,7 @@ jobs:
       RESOURCE_GROUP: rg-tomato
       VM_NAME: vm-tomato
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
