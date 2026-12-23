@@ -175,6 +175,9 @@ public class SupportService {
                 first. Never state an order status, rider position or ETA that a tool did not return; if a tool says
                 something is unknown, say it is unknown. For "why is it late" questions, use this ops classification
                 of the delay, which comes from the same data: reason=%s, delayed=%s, explanation="%s".
+                If delayed=false the order is NOT late: say it is on schedule and what happens next (for example,
+                that it is waiting for payment), and never call it delayed or late, even if the customer does.
+                Reply in the customer's language and style (for example Hindi, or Hinglish in Latin script).
                 Do not mention internal ids, tools or JSON."""
                 .formatted(o.id(), delay.reason(), delay.delayed(), delay.explanation())));
         messages.add(Map.of("role", "user", "content", question));
@@ -215,6 +218,11 @@ public class SupportService {
             if (!consistentWithFacts(answer, o)) {
                 log.warn("LLM answer for order {} mentioned a status the tools did not return; using deterministic answer",
                         o.id());
+                return askRules(me, o, intent, delay, "rules_after_llm_rejected");
+            }
+            if (!consistentWithDelay(answer, delay.delayed())) {
+                log.warn("LLM answer for order {} called it late but the delay classifier says it is not; "
+                        + "using deterministic answer", o.id());
                 return askRules(me, o, intent, delay, "rules_after_llm_rejected");
             }
             if (!consistentWithEta(answer, used)) {
@@ -280,6 +288,29 @@ public class SupportService {
     }
 
     /** "not delivered yet" / "hasn't been picked up" do not assert the status. */
+    private static final List<String> DELAY_WORDS = List.of("delayed", "delay", "is late", "running late",
+            "behind schedule", "taking longer");
+
+    /** An answer may only say the order is late when the delay classifier says so. */
+    static boolean consistentWithDelay(String answer, boolean delayed) {
+        if (delayed) {
+            return true;
+        }
+        String a = answer.toLowerCase(Locale.ROOT);
+        for (String word : DELAY_WORDS) {
+            int from = 0;
+            int i;
+            while ((i = a.indexOf(word, from)) >= 0) {
+                String before = a.substring(Math.max(0, i - 25), i);
+                if (!before.matches(".*\\b(not|n't|never|no)\\b.*")) {
+                    return false;
+                }
+                from = i + word.length();
+            }
+        }
+        return true;
+    }
+
     private static boolean negated(String text, String word) {
         int i = text.indexOf(word);
         String before = text.substring(Math.max(0, i - 25), i);

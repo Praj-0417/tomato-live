@@ -44,6 +44,24 @@ class SupportLlmGuardIT extends IntegrationTest {
     }
 
     @Test
+    void callingAnOnScheduleOrderLateIsRejected() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        String id = placedOrder(a); // just placed: delay classifier says not delayed
+        when(llm.enabled()).thenReturn(true);
+        when(llm.tryAcquire()).thenReturn(true);
+        when(llm.chat(any(), any())).thenReturn(
+                node("{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{}\"}}]}"),
+                node("{\"role\":\"assistant\",\"content\":\"Because of this pending payment, your order is delayed.\"}"));
+
+        var r = TestApi.expect(api.post("/api/support/ask",
+                Map.of("order_id", id, "question", "Mera order kab tak aayega, itna late kyu hai?"),
+                a.customers().get(0).token()), 200).body();
+
+        assertThat(r.get("delay").get("delayed").asBoolean()).isFalse();
+        assertThat(r.get("source").asString()).isEqualTo("rules_after_llm_rejected");
+    }
+
+    @Test
     void inventedStatusIsRejected() {
         var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
         String id = placedOrder(a);
