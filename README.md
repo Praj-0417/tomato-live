@@ -6,7 +6,7 @@ that offers each READY order to the nearest free rider (30 s to accept, then the
 live tracking over Server-Sent Events with an updating ETA, and AI support grounded in tool
 calls. Built for the India AI Open Round 2 brief ([docs/BRIEF.md](docs/BRIEF.md)).
 
-- **Live:** `https://<APP_DOMAIN>` (set at deploy) · API docs at **`/docs`** · health at `/actuator/health`
+- **Live:** https://tomato-live-pranav.malaysiawest.cloudapp.azure.com · API docs at **`/docs`** · health at `/actuator/health`
 - **Design:** [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [WALKTHROUGH.md](docs/WALKTHROUGH.md)
   (double assignment, late accepts, location write scaling) · [ADRs](docs/adr) · [research](docs/RESEARCH.md)
 
@@ -195,7 +195,7 @@ ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and de
 | Bonus: rate limiting | Done | `common/RateLimitInterceptor` |
 | Bonus: surge-aware assignment | Done ([ADR 0009](docs/adr/0009-batching-and-surge.md)) | `dispatch/SurgeMonitor`, `SurgeAwareStrategy`, `GET /api/ops/surge` |
 | Bonus: batching 2 orders on one route | Done ([ADR 0009](docs/adr/0009-batching-and-surge.md)) | `dispatch/SurgeAwareStrategy` |
-| Live deployment | In progress (CI builds the image and ships it to the VM) | `deploy/`, `.github/workflows/deploy.yml` |
+| Live deployment | Done: every push to main that passes CI deploys to the Azure VM | `deploy/`, `.github/workflows/deploy.yml` |
 
 ## AI usage log
 

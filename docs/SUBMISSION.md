@@ -1,6 +1,6 @@
 # Submission summary
 
-Three lines, 556 characters including line breaks (limit 600). Replace the live URL when it is known.
+Three lines, 556 characters including line breaks (limit 600).
 
 ```text
 Tomato Live: Java 21 + Spring Boot delivery backend with idempotent orders, a strict state machine, HMAC payment webhooks, Redis GEO rider pings, async SKIP LOCKED dispatch (30 s offers), SSE tracking with live ETA and tool-grounded AI support.
@@ -9,4 +9,4 @@ Bonus: 2-order batching, surge-aware assignment, rate limiting. 110 tests, 86% c
 ```
 
 - Repository: https://github.com/Praj-0417/tomato-live (make it public before submitting)
-- Live: https://<APP_DOMAIN> (API docs at /docs)
+- Live: https://tomato-live-pranav.malaysiawest.cloudapp.azure.com (API docs at https://tomato-live-pranav.malaysiawest.cloudapp.azure.com/docs)
