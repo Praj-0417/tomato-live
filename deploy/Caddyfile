@@ -1,4 +1,4 @@
-# Automatic HTTPS for the Azure DNS name (e.g. tomato-live.centralindia.cloudapp.azure.com).
+# Automatic HTTPS for the Azure DNS name (e.g. tomato-live-pranav.malaysiawest.cloudapp.azure.com).
 {$APP_DOMAIN} {
 	# No "encode" here: compressing text/event-stream buffers SSE events.
 	reverse_proxy app:8080 {

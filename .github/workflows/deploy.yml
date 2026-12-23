@@ -1,11 +1,12 @@
 name: Deploy
 
 # Runs after CI succeeds on main. The image is built here on GitHub's runner, not on the
-# 2 vCPU / 4 GB VM, and copied over SSH (docker save | docker load), so the VM needs no
-# Maven, no JDK build and no access to this repository. Secrets never leave GitHub.
+# 2 vCPU / 4 GB VM, and pushed to this repository's GHCR package. The runner then signs in to
+# Azure with a short-lived OIDC token and runs deploy/remote-deploy.sh inside the VM through
+# "az vm run-command" (ADR 0009). No key is stored anywhere and the VM's SSH port stays closed.
 #
-# Repository secrets: SSH_HOST, SSH_USER, SSH_KEY (private key), and optionally
-# SSH_KNOWN_HOSTS (output of `ssh-keyscan -H <host>`; pins the host key).
+# Repository variables (identifiers, not secrets): AZURE_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID. Until AZURE_CLIENT_ID is set the job is skipped.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -17,74 +18,71 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  packages: write # push the image
+  id-token: write # sign in to Azure
+
 jobs:
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # workflow_run also fires for pull requests from a branch named main in a fork: only pushes deploy
+    if: >-
+      ${{ vars.AZURE_CLIENT_ID != '' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      SSH_HOST: ${{ secrets.SSH_HOST }}
-      SSH_USER: ${{ secrets.SSH_USER }}
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      RESOURCE_GROUP: rg-tomato
+      VM_NAME: vm-tomato
     steps:
-      - name: Skip when the VM is not configured yet
-        id: gate
-        run: |
-          if [ -z "$SSH_HOST" ]; then
-            echo "SSH_HOST secret not set; skipping deploy."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.skip != 'true'
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
 
-      - name: Build image
-        if: steps.gate.outputs.skip != 'true'
-        run: |
-          TAG="tomato-app:${GITHUB_SHA::12}"
-          docker build -t "$TAG" -t tomato-app:latest .
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-
-      - name: Configure SSH
-        if: steps.gate.outputs.skip != 'true'
+      - name: Build and push image
         env:
-          SSH_KEY: ${{ secrets.SSH_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          if [ -n "$SSH_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          else
-            echo "::warning::SSH_KNOWN_HOSTS not set; trusting the host key on first use"
-            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-          fi
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          TAG="${DEPLOY_SHA::12}"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$TAG" .
+          docker push -q "$IMAGE:$TAG"
 
-      - name: Ship image and deploy files
-        if: steps.gate.outputs.skip != 'true'
-        run: |
-          SSH="ssh -i $HOME/.ssh/id_deploy $SSH_USER@$SSH_HOST"
-          docker save "$TAG" tomato-app:latest | gzip -1 | $SSH 'gunzip | docker load'
-          tar czf - deploy scripts .env.example | $SSH 'mkdir -p /opt/tomato && tar xzf - -C /opt/tomato'
+      - name: Sign in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Restart, wait for health, warm up
-        if: steps.gate.outputs.skip != 'true'
+      - name: Deploy inside the VM
+        env:
+          GHCR_TOKEN: ${{ github.token }} # expires when this job ends
         run: |
-          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "APP_IMAGE=$TAG bash -s" <<'REMOTE'
-          set -euo pipefail
-          cd /opt/tomato
-          COMPOSE="docker compose -f deploy/docker-compose.prod.yml --env-file .env"
-          $COMPOSE up -d --no-build
-          for i in $(seq 1 60); do
-            if $COMPOSE exec -T app curl -fsS http://localhost:8080/actuator/health | grep -q '"status":"UP"'; then
-              echo "app is UP after $((i * 5))s"; break
-            fi
-            if [ "$i" -eq 60 ]; then echo "app never became healthy"; $COMPOSE logs --tail=200 app; exit 1; fi
-            sleep 5
-          done
-          set -a; . ./.env; set +a
-          ./scripts/warmup.sh "https://$APP_DOMAIN"
-          docker image prune -f >/dev/null
-          REMOTE
+          {
+            printf 'IMAGE=%q TAG=%q GHCR_USER=%q GHCR_TOKEN=%q\n' "$IMAGE" "$TAG" "$GITHUB_ACTOR" "$GHCR_TOKEN"
+            printf 'BUNDLE=%s\n' "$(tar czf - deploy scripts .env.example | base64 -w0)"
+            cat deploy/remote-deploy.sh
+          } > full.sh
+          # run-command starts scripts with sh, so unpack to a file and run that with bash
+          {
+            echo 'umask 077; f=$(mktemp)'
+            echo "echo '$(gzip -9c full.sh | base64 -w0)' | base64 -d | gunzip > \"\$f\""
+            echo 'bash "$f" 2>&1; rm -f "$f"'
+          } > run.sh
+          az vm run-command invoke -g "$RESOURCE_GROUP" -n "$VM_NAME" --command-id RunShellScript \
+            --scripts @run.sh --query 'value[0].message' -o tsv | tee result.txt
+          # run-command succeeds even when the script fails, so look for its last line
+          DOMAIN=$(sed -n "s/^DEPLOY_OK $TAG //p" result.txt)
+          [ -n "$DOMAIN" ] || { echo "::error::the deploy script did not finish, see its output above"; exit 1; }
+          echo "DOMAIN=$DOMAIN" >> "$GITHUB_ENV"
+
+      - name: Warm up through the public URL
+        run: bash scripts/warmup.sh "https://$DOMAIN"

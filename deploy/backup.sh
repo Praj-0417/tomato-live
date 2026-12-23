@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Nightly Postgres backup. Cron on the VM (as the deploy user):
-#   15 2 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
+# Nightly Postgres backup. Cron on the VM, 21:30 UTC = 03:00 IST:
+#   30 21 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
 set -euo pipefail
 
 APP_DIR=/opt/tomato
@@ -8,10 +8,10 @@ BACKUP_DIR="$APP_DIR/backups"
 KEEP=7
 mkdir -p "$BACKUP_DIR"
 
-set -a
-# shellcheck disable=SC1091
-. "$APP_DIR/.env"
-set +a
+# .env is in Docker's format, not shell (JAVA_OPTS has unquoted spaces), so never source it.
+env_value() { sed -n "s/^$1=//p" "$APP_DIR/.env" | tail -n 1; }
+POSTGRES_USER=$(env_value POSTGRES_USER)
+POSTGRES_DB=$(env_value POSTGRES_DB)
 
 stamp=$(date -u +%Y%m%d-%H%M%S)
 file="$BACKUP_DIR/tomato-$stamp.sql.gz"

@@ -11,8 +11,11 @@ For the person setting up the production VM. The stack is Docker Compose: `app` 
 - **DNS label.** On the VM's public IP resource, go to Configuration → DNS name label. That gives
   `<label>.<region>.cloudapp.azure.com`, which becomes `APP_DOMAIN`.
 - **NSG inbound rules:** allow **80/tcp** and **443/tcp** from Any. Caddy needs 80 for the
-  Let's Encrypt challenge and the HTTP→HTTPS redirect. Also allow **22/tcp**, because the
-  GitHub Actions deploy job connects over SSH from GitHub-hosted runners. Use key-only SSH.
+  Let's Encrypt challenge and the HTTP→HTTPS redirect. **Keep 22/tcp closed:** deploys and admin
+  commands go through Azure's run-command (ADR 0009), not SSH.
+- **Server setup.** `deploy/server-setup.sh` does the rest of this section on a fresh Ubuntu 24.04
+  VM, plus updates, swap, ufw, fail2ban and the backup cron. Run it as the admin user
+  (e.g. `azureuser`), who then owns `/opt/tomato`. By hand instead:
 - **Docker Engine + the compose plugin**, and git:
   ```bash
   curl -fsSL https://get.docker.com | sudo sh   # or follow docs.docker.com/engine/install/ubuntu
@@ -32,17 +35,17 @@ For the person setting up the production VM. The stack is Docker Compose: `app` 
 sudo -iu deploy
 git clone https://github.com/<owner>/<repo>.git /opt/tomato
 ```
-Cloning is optional and only for a manual first run. The deploy workflow does not use git on the
-VM: it copies `deploy/`, `scripts/` and `.env.example` into `/opt/tomato` and ships a ready-built
-image, so the VM never needs credentials for the repo (useful while it is still private). Without
-a clone, run the workflow once (section 5) and create `.env` afterwards.
+Cloning is optional and only for a manual run. The deploy workflow does not use git on the VM: it
+sends `deploy/`, `scripts/` and `.env.example` along with each deploy, and the VM pulls a
+ready-built image, so it needs no repository credentials. Only `.env` must exist first.
 
 ## 3. Create `/opt/tomato/.env`
 
 ```bash
 cd /opt/tomato && cp .env.example .env && chmod 600 .env
 ```
-`.env` is git-ignored and Docker-ignored, so never commit it. Set every variable:
+Write plain `KEY=value` lines without quotes, and never `source` the file: it is Docker's format,
+not shell. `.env` is git-ignored and Docker-ignored, so never commit it. Set every variable:
 
 | Variable | Value | How to generate / notes |
 |---|---|---|
@@ -60,6 +63,9 @@ cd /opt/tomato && cp .env.example .env && chmod 600 .env
 | `AZURE_OPENAI_API_KEY` | optional | Key 1 of that resource. |
 | `AZURE_OPENAI_DEPLOYMENT` | optional | Your model deployment name. If any of the AI values are empty, support uses its deterministic fallback. |
 | `AZURE_OPENAI_API_VERSION` | `2024-10-21` | |
+| `LLM_BASE_URL` | optional | Any OpenAI-compatible endpoint; takes priority over the Azure values when all three `LLM_*` are set. Gemini: `https://generativelanguage.googleapis.com/v1beta/openai`. |
+| `LLM_API_KEY` | optional | For Gemini, a free key from Google AI Studio. |
+| `LLM_MODEL` | optional | e.g. `gemini-3.5-flash-lite`. |
 | `SPRING_PROFILES_ACTIVE` | `prod` | `prod,spike` turns on the `/spike/*` checks (§8). |
 | `JAVA_OPTS` | `-XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError` | See §9. |
 
@@ -82,34 +88,45 @@ and 443 are open. Flyway creates the schema on the app's first start.
 ## 5. GitHub Actions deploy
 
 `.github/workflows/deploy.yml` runs after **CI** succeeds on `main`, or by hand with
-"Run workflow". It builds the Docker image on GitHub's runner, streams it to the VM with
-`docker save | ssh docker load`, copies the compose/Caddy/script files, runs `up -d --no-build`
-with the new image tag, waits up to 5 minutes for `/actuator/health` to report UP, runs
-`scripts/warmup.sh`, then prunes old images. Until `SSH_HOST` is set the job skips itself.
+"Run workflow". It builds the image on GitHub's runner, pushes it to this repository's GHCR
+package, signs in to Azure and runs `deploy/remote-deploy.sh` inside the VM. That script pulls
+the image, runs `up -d --no-build`, waits up to 5 minutes for `/actuator/health` to report UP,
+restarts Caddy and keeps the 3 newest images. The runner then runs `scripts/warmup.sh` against
+the public URL. Until the `AZURE_CLIENT_ID` variable is set the job is skipped.
 
-Generate a key on your own machine, not on the VM:
+There is no stored key. Azure trusts GitHub's own short-lived token for this repository's `main`
+branch (ADR 0009). Set it up once in Azure Cloud Shell (Bash):
 ```bash
-ssh-keygen -t ed25519 -N "" -C tomato-deploy -f tomato_deploy
+SUB=$(az account show --query id -o tsv)
+VM=$(az vm show -g rg-tomato -n vm-tomato --query id -o tsv)
+APP=$(az ad app create --display-name tomato-live-deploy --query appId -o tsv)
+az ad sp create --id "$APP"
+# repositories created since 15 July 2026 use this subject format, with owner and repository ids
+az ad app federated-credential create --id "$APP" --parameters '{"name":"github-main",
+  "issuer":"https://token.actions.githubusercontent.com","audiences":["api://AzureADTokenExchange"],
+  "subject":"repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main"}'
+az role definition create --role-definition '{"Name":"Tomato VM deployer","AssignableScopes":["/subscriptions/'$SUB'"],
+  "Actions":["Microsoft.Compute/virtualMachines/read","Microsoft.Compute/virtualMachines/runCommand/action"]}'
+az role assignment create --assignee "$APP" --role "Tomato VM deployer" --scope "$VM"
 ```
-Append `tomato_deploy.pub` to `/home/deploy/.ssh/authorized_keys` on the VM (`.ssh` mode 700,
-the file mode 600). Then add these repository secrets under Settings → Secrets and
-variables → Actions:
+Then add three repository **variables** (Settings → Secrets and variables → Actions → Variables).
+They are identifiers, not secrets: `AZURE_CLIENT_ID` (`$APP`), `AZURE_TENANT_ID`
+(`az account show --query tenantId`) and `AZURE_SUBSCRIPTION_ID` (`$SUB`).
 
-| Secret | Value |
-|---|---|
-| `SSH_HOST` | `APP_DOMAIN` or the VM's public IP |
-| `SSH_USER` | `deploy` |
-| `SSH_KEY` | The full **private** key file `tomato_deploy`, including the BEGIN/END lines |
-| `SSH_KNOWN_HOSTS` | Optional but recommended: output of `ssh-keyscan -H <host>` run once from your machine. Pins the VM's host key; without it the workflow trusts whatever key answers. |
+To run a command on the VM yourself, use Cloud Shell:
+```bash
+az vm run-command invoke -g rg-tomato -n vm-tomato --command-id RunShellScript \
+  --scripts 'docker ps' --query 'value[0].message' -o tsv
+```
 
 ## 6. Nightly backups
 
 ```bash
 mkdir -p /opt/tomato/backups     # the cron redirect below needs it to exist
 crontab -e                       # as deploy, add:
-15 2 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
+30 21 * * * /opt/tomato/deploy/backup.sh >> /opt/tomato/backups/backup.log 2>&1
 ```
-`backup.sh` writes a gzipped `pg_dump` and keeps the newest 7. Run it once by hand to test it.
+The VM clock is UTC, so 21:30 is 03:00 IST. `backup.sh` writes a gzipped `pg_dump` and keeps the newest 7. Run it once by hand to test it.
 To restore into an **empty** database:
 ```bash
 gunzip -c backups/tomato-<stamp>.sql.gz | dc exec -T postgres psql -U tomato -d tomato
