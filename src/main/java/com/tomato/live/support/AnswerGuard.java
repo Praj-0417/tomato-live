@@ -147,15 +147,21 @@ final class AnswerGuard {
         return true;
     }
 
-    /** The structured fields must agree with the same facts as the text. */
-    static boolean fieldsAllowed(StructuredAnswer s, Set<OrderStatus> allowed, List<ToolUse> used, boolean delayed) {
-        if (s.statusClaimed() != null && !allowed.contains(s.statusClaimed())) {
+    /**
+     * The structured fields must agree with the facts, and the two that every answer has an
+     * opinion on are required: {@code status_claimed} must be the order's current status and
+     * {@code delayed} must match the classifier. Word lists can't cover every language or
+     * phrasing ("reached your doorstep"), so a declared claim that is missing or wrong is a
+     * rejection, not a pass.
+     */
+    static boolean fieldsAllowed(StructuredAnswer s, OrderStatus current, List<ToolUse> used, boolean delayed) {
+        if (s.statusClaimed() != current) {
             return false;
         }
         if (s.etaMinutes() != null && !close(s.etaMinutes(), toolEtaMinutes(used))) {
             return false;
         }
-        return s.delayed() == null || s.delayed() == delayed;
+        return s.delayed() != null && s.delayed() == delayed;
     }
 
     static Double toolEtaMinutes(List<ToolUse> used) {
