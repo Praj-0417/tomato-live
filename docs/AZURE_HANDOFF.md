@@ -90,9 +90,13 @@ and 443 are open. Flyway creates the schema on the app's first start.
 `.github/workflows/deploy.yml` runs after **CI** succeeds on `main`, or by hand with
 "Run workflow". It builds the image on GitHub's runner, pushes it to this repository's GHCR
 package, signs in to Azure and runs `deploy/remote-deploy.sh` inside the VM. That script pulls
-the image, runs `up -d --no-build`, waits up to 5 minutes for `/actuator/health` to report UP,
-restarts Caddy and keeps the 3 newest images. The runner then runs `scripts/warmup.sh` against
-the public URL. Until the `AZURE_CLIENT_ID` variable is set the job is skipped.
+the image, runs `up -d --no-build`, waits up to 2 minutes for `/actuator/health` to report UP and
+restarts Caddy. If the new version never becomes healthy, it starts the previous one again and the
+run fails with "rolled back to ...". The runner then runs `scripts/warmup.sh` against the public
+URL. Until the `AZURE_CLIENT_ID` variable is set the job is skipped.
+
+To freeze the live site (for example after submitting), set the repository variable `AUTO_DEPLOY`
+to `off`. Pushes to `main` then stop deploying; "Run workflow" still does.
 
 There is no stored key. Azure trusts GitHub's own short-lived token for this repository's `main`
 branch (ADR 0009). Set it up once in Azure Cloud Shell (Bash):

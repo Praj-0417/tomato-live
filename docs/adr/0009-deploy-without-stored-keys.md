@@ -23,3 +23,9 @@ have given a shell on the VM from anywhere.
 - Run-command reports success even when the script fails and returns only the end of its output,
   so the workflow checks for the script's `DEPLOY_OK` line.
 - Azure keeps a copy of each script on the VM, readable by root only. It holds the expired GHCR token.
+- **Rollback:** if a new version is not healthy within 2 minutes, `remote-deploy.sh` restores the
+  previous image, compose file and Caddyfile, and the run fails with "rolled back to ...". A
+  database migration is not undone, so migrations must stay compatible with the version before.
+- **Freeze:** setting the repository variable `AUTO_DEPLOY` to `off` stops pushes from deploying.
+  "Run workflow" still does.
+- Each deploy recreates the app container, so the API is down while the new one starts (about 15 s).
