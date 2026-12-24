@@ -70,7 +70,7 @@ class LlmClientTest {
     private SupportProperties props(String llmBase, String azureBase) {
         return new SupportProperties(llmBase, llmBase == null ? null : "g-key", llmBase == null ? null : "gemini-test",
                 0, 0, azureBase, azureBase == null ? null : "az-key", azureBase == null ? null : "dep", null,
-                Duration.ofSeconds(5), null, null, null, null, 0);
+                Duration.ofSeconds(5), null, null, null, null, null, null, 0);
     }
 
     private static final List<Map<String, Object>> MSGS = List.of(Map.of("role", "user", "content", "where?"));

@@ -7,7 +7,9 @@ import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderRow;
 import com.tomato.live.order.OrderService;
 import com.tomato.live.order.OrderStatus;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -58,8 +60,15 @@ public class TrackingService {
             return Optional.empty();
         }
         return presence.location(o.riderId()).map(loc -> {
-            var e = eta.compute(loc.lat(), loc.lng(), o.status() == OrderStatus.PICKED_UP, o.restaurantLat(),
-                    o.restaurantLng(), o.dropLat(), o.dropLng(), loc.speedMps());
+            // a batched rider's other order changes the route, so plan over everything they carry
+            List<EtaCalculator.Leg> legs = new ArrayList<>();
+            legs.add(leg(o));
+            for (OrderRow other : orders.findActiveForRider(o.riderId())) {
+                if (!other.id().equals(o.id())) {
+                    legs.add(leg(other));
+                }
+            }
+            var e = eta.computeRoute(loc.lat(), loc.lng(), legs, loc.speedMps()).get(o.id());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("rider_location", Map.of("lat", loc.lat(), "lng", loc.lng(), "ts", loc.tsMillis()));
             m.put("eta_seconds", e.etaSeconds());
@@ -68,5 +77,10 @@ public class TrackingService {
             m.put("speed_source", e.speedSource());
             return m;
         });
+    }
+
+    private static EtaCalculator.Leg leg(OrderRow o) {
+        return new EtaCalculator.Leg(o.id(), o.status() == OrderStatus.PICKED_UP, o.restaurantLat(), o.restaurantLng(),
+                o.dropLat(), o.dropLng());
     }
 }

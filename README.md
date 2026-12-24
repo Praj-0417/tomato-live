@@ -7,7 +7,7 @@ live tracking over Server-Sent Events with an updating ETA, and AI support groun
 calls. Built for the India AI Open Round 2 brief ([docs/BRIEF.md](docs/BRIEF.md)).
 
 - **Live:** https://tomato-live-pranav.malaysiawest.cloudapp.azure.com · API docs at **`/docs`** · health at `/actuator/health`
-- **Design:** [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [WALKTHROUGH.md](docs/WALKTHROUGH.md)
+- **Design:** [ARCHITECTURE.md](ARCHITECTURE.md) · [WALKTHROUGH.md](docs/WALKTHROUGH.md)
   (double assignment, late accepts, location write scaling) · [ADRs](docs/adr) · [research](docs/RESEARCH.md)
 
 ## Guarantees, and where they live
@@ -21,7 +21,7 @@ calls. Built for the India AI Open Round 2 brief ([docs/BRIEF.md](docs/BRIEF.md)
 | No duplicate orders | `Idempotency-Key` row + order insert + stored response in one transaction, keyed per user |
 | Payment is processed once | HMAC over the raw body, 300 s tolerance, event id primary key; replay → 409 `DUPLICATE_EVENT` |
 | No Postgres write per location ping | Redis GEO + last-seen ZSET; no location ping for 60 s → offline (atomic Lua sweep) |
-| Customers pay what the items cost | Priced items set a floor; a lower `total` → 422 `TOTAL_MISMATCH` |
+| Customers pay what the items cost | Priced items set a floor; a lower `total` → 422 `TOTAL_MISMATCH`. There is no menu in the brief, so **item prices come from the client** and the floor only catches inconsistent bodies, not a client that lies about prices (ADR 0002) |
 | Money on a cancelled order is not kept silently | Payment after cancel, or cancel after payment → `payment_status = REFUND_REQUIRED` + timeline event |
 | Modules stay separate | Order publishes events; dispatch and tracking listen; ArchUnit fails the build on package cycles |
 
@@ -45,6 +45,9 @@ Every variable is documented in [.env.example](.env.example); VM setup is in [do
 
 - **Any role, instantly:** `POST /api/eval/actors` (when `EVAL_ENABLED=true`) returns riders, restaurants
   and customers with JWTs. Riders start online within ~1.5 km of `near`.
+  **Riders must keep pinging** `POST /api/riders/{id}/location` at least every 60 s to stay
+  dispatchable (the brief's M3 rule). An eval rider that hasn't pinged for 60 s after creation is
+  offline, and its orders wait with `NO_RIDER_AVAILABLE` until a rider pings again.
 - **Admin:** the account from `ADMIN_EMAIL` / `ADMIN_PASSWORD`, via `POST /api/auth/login`.
 - **Self sign-up:** `POST /api/auth/register` with role `customer`, `restaurant` (needs `location`) or `rider`.
 
@@ -175,7 +178,7 @@ invariants in SQL. Last local stress run (prod compose stack, batching and surge
 ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and delivered,
 **0 double assignments, 0 capacity breaches**, READY → assigned p50 ≈ 0.5 s.
 
-`./mvnw verify`: 110 tests (52 unit, 58 integration), 86% instruction coverage
+`./mvnw verify`: 213 tests (139 unit, 74 integration), 90% instruction coverage
 (report in `target/site/jacoco-merged`).
 
 ## Feature status

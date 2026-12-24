@@ -15,6 +15,7 @@ import com.tomato.live.order.OrderRow;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -80,15 +81,23 @@ public class LocationService {
         if ((carried == null || carried.isEmpty()) && tracking.reconcileDue(riderId)) {
             carried = rebuildProjection(riderId);
         }
-        int published = 0;
+        // every carried order's track first, so a batched rider's ETAs follow one shared route
+        Map<UUID, Map<Object, Object>> tracks = new LinkedHashMap<>();
         if (carried != null) {
             for (String orderId : carried) {
-                if (publishLocation(UUID.fromString(orderId), riderId, req.lat(), req.lng(), speed, now)) {
-                    published++;
-                }
+                UUID id = UUID.fromString(orderId);
+                track(id, riderId).ifPresent(t -> tracks.put(id, t));
             }
         }
-        return new PingResponse(riderId, true, speed, published);
+        List<EtaCalculator.Leg> legs = tracks.entrySet().stream()
+                .map(en -> new EtaCalculator.Leg(en.getKey(), "PICKED_UP".equals(en.getValue().get("status")),
+                        d(en.getValue(), "r_lat"), d(en.getValue(), "r_lng"), d(en.getValue(), "d_lat"),
+                        d(en.getValue(), "d_lng")))
+                .toList();
+        Map<UUID, EtaCalculator.Eta> etas = legs.isEmpty() ? Map.of()
+                : eta.computeRoute(req.lat(), req.lng(), legs, speed);
+        tracks.forEach((id, t) -> publishLocation(id, riderId, t, etas.get(id), req.lat(), req.lng(), now));
+        return new PingResponse(riderId, true, speed, tracks.size());
     }
 
     /** The Redis set of carried orders is empty; Postgres is the truth, so check it. */
@@ -103,7 +112,8 @@ public class LocationService {
         return active.stream().map(o -> o.id().toString()).collect(Collectors.toSet());
     }
 
-    private boolean publishLocation(UUID orderId, UUID riderId, double lat, double lng, Double speed, long now) {
+    /** The order's tracking hash, rebuilt from Postgres if lost; empty if the order is no longer this rider's. */
+    private Optional<Map<Object, Object>> track(UUID orderId, UUID riderId) {
         Map<Object, Object> t = tracking.orderTrack(orderId);
         if (t.isEmpty()) {
             // the track hash was lost: rebuild it from Postgres, or drop an order that is no longer ours
@@ -111,14 +121,17 @@ public class LocationService {
                     .filter(o -> riderId.equals(o.riderId()) && !o.status().isTerminal());
             if (row.isEmpty()) {
                 tracking.forget(riderId, orderId);
-                return false;
+                return Optional.empty();
             }
             tracking.restore(row.get());
             log.error("Tracking hash for order {} was missing; rebuilt from Postgres", orderId);
             t = tracking.orderTrack(orderId);
         }
-        boolean pickedUp = "PICKED_UP".equals(t.get("status"));
-        var e = eta.compute(lat, lng, pickedUp, d(t, "r_lat"), d(t, "r_lng"), d(t, "d_lat"), d(t, "d_lng"), speed);
+        return Optional.of(t);
+    }
+
+    private void publishLocation(UUID orderId, UUID riderId, Map<Object, Object> t, EtaCalculator.Eta e,
+                                 double lat, double lng, long now) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", "location");
         event.put("order_id", orderId);
@@ -132,7 +145,6 @@ public class LocationService {
         event.put("speed_source", e.speedSource());
         event.put("ts", now);
         tracking.publish(orderId, event);
-        return true;
     }
 
     /**

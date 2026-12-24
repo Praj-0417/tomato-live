@@ -9,8 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -37,58 +36,124 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * rider ping publishes to Redis, and the gateway forwards it to the customers watching
  * that order.
  *
- * <p>Ordering and threads: Redis messages are handed to a fixed set of single-thread
- * "stripes", chosen by order id. All events for one order go through the same stripe, so
- * a customer never sees location N+1 before location N, and the number of threads stays
- * fixed however many pings arrive. Each stripe has a bounded queue; if a stripe falls
- * {@value #STRIPE_QUEUE} events behind, the oldest are dropped (counted and logged)
- * rather than letting memory grow without limit.
+ * <p>Threads and ordering: Redis delivers messages on one subscription thread, which only
+ * parses each message and puts it on the outbox of every client watching that order. It
+ * never writes to a socket, so it never blocks. Each client has its own outbox (at most
+ * {@value #CLIENT_QUEUE} events) drained by its own virtual thread, so events reach a client
+ * in publish order and a slow phone only ever delays itself.
  *
- * <p>Lifecycle: a stream ends when the order reaches DELIVERED or CANCELLED, after a
- * finite timeout (a browser's EventSource reconnects by itself), or when the application
- * shuts down, so graceful shutdown never waits on an open stream.
+ * <p>What is dropped under pressure: only {@code location} updates and heartbeats, which the
+ * next update replaces anyway. The snapshot, status changes and the end of the stream are
+ * never dropped; if one doesn't fit even after the client's pending locations are discarded,
+ * the client is too far behind and its stream is closed. A browser's EventSource then
+ * reconnects and gets a fresh snapshot, which is more useful than a stale backlog.
+ *
+ * <p>Lifecycle: a stream ends when the order reaches DELIVERED or CANCELLED (after that
+ * event is sent), after a finite timeout, or when the application shuts down, so graceful
+ * shutdown never waits on an open stream.
  */
 @Component
 public class TrackingGateway implements MessageListener {
 
     private static final Logger log = LoggerFactory.getLogger(TrackingGateway.class);
-    static final int STRIPE_QUEUE = 10_000;
+    static final int CLIENT_QUEUE = 256;
 
-    private final Map<UUID, Set<SseEmitter>> subscribers = new ConcurrentHashMap<>();
-    private final AtomicInteger connections = new AtomicInteger();
-    private final AtomicLong dropped = new AtomicLong();
-    private final Json json;
-    private final long streamTimeoutMillis;
-    private final ThreadPoolExecutor[] stripes;
-    private volatile boolean closing;
+    /** One event waiting for a client. {@code event == null} is an SSE comment (heartbeat). */
+    record Out(String event, String data, boolean droppable, boolean endsStream) {
+        static final Out STOP = new Out(null, null, false, true);
+    }
 
-    public TrackingGateway(Json json,
-                           @Value("${app.tracking.stream-timeout:30m}") Duration streamTimeout,
-                           @Value("${app.tracking.fanout-threads:4}") int fanoutThreads) {
-        this.json = json;
-        this.streamTimeoutMillis = streamTimeout.toMillis();
-        this.stripes = new ThreadPoolExecutor[Math.max(1, fanoutThreads)];
-        for (int i = 0; i < stripes.length; i++) {
-            int n = i;
-            stripes[i] = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(STRIPE_QUEUE),
-                    r -> Thread.ofPlatform().name("sse-fanout-" + n).daemon(true).unstarted(r),
-                    (task, pool) -> {
-                        // full: drop the oldest queued event; the newest location matters most
-                        if (!pool.isShutdown()) {
-                            pool.getQueue().poll();
-                            pool.execute(task);
-                            if (dropped.incrementAndGet() % 1000 == 1) {
-                                log.warn("SSE fan-out stripe {} is behind; {} events dropped so far", n, dropped.get());
-                            }
-                        }
-                    });
+    /** One open stream: its emitter, its outbox and the virtual thread that writes it. */
+    private final class Client {
+        final UUID orderId;
+        final SseEmitter emitter;
+        final ArrayBlockingQueue<Out> outbox = new ArrayBlockingQueue<>(CLIENT_QUEUE);
+        final AtomicBoolean closed = new AtomicBoolean();
+
+        Client(UUID orderId, SseEmitter emitter) {
+            this.orderId = orderId;
+            this.emitter = emitter;
+        }
+
+        void push(Out out) {
+            if (!closed.get() && !enqueue(outbox, out, dropped)) {
+                log.info("Tracking client for order {} is too far behind; closing its stream", orderId);
+                close();
+            }
+        }
+
+        void drain() {
+            try {
+                while (!closed.get()) {
+                    Out out = outbox.take();
+                    if (out == Out.STOP) {
+                        break;
+                    }
+                    if (out.event() == null) {
+                        emitter.send(SseEmitter.event().comment(out.data()));
+                    } else {
+                        emitter.send(SseEmitter.event().name(out.event()).data(out.data(), MediaType.APPLICATION_JSON));
+                    }
+                    if (out.endsStream()) {
+                        break;
+                    }
+                }
+                close();
+            } catch (IOException | IllegalStateException e) {
+                close(); // client gone
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                close();
+            }
+        }
+
+        void close() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            remove(this);
+            outbox.clear();
+            outbox.offer(Out.STOP); // wakes the writer if it is waiting
+            try {
+                emitter.complete();
+            } catch (RuntimeException ignored) {
+                // already completed, or the client is gone
+            }
         }
     }
 
     /**
+     * Queues {@code out}, making room by dropping pending location updates if needed.
+     * Returns false only when an event that must not be lost still doesn't fit.
+     */
+    static boolean enqueue(ArrayBlockingQueue<Out> outbox, Out out, AtomicLong dropped) {
+        if (outbox.offer(out)) {
+            return true;
+        }
+        dropped.incrementAndGet();
+        if (out.droppable()) {
+            return true; // a newer location will follow
+        }
+        outbox.removeIf(Out::droppable);
+        return outbox.offer(out);
+    }
+
+    private final Map<UUID, Set<Client>> subscribers = new ConcurrentHashMap<>();
+    private final AtomicInteger connections = new AtomicInteger();
+    private final AtomicLong dropped = new AtomicLong();
+    private final Json json;
+    private final long streamTimeoutMillis;
+    private volatile boolean closing;
+
+    public TrackingGateway(Json json, @Value("${app.tracking.stream-timeout:30m}") Duration streamTimeout) {
+        this.json = json;
+        this.streamTimeoutMillis = streamTimeout.toMillis();
+    }
+
+    /**
      * Registers the stream first and only then builds the snapshot, so no event can fall
-     * between the two. The snapshot is sent on the order's stripe: any event already queued
-     * there is older than the snapshot and reaches the client before it.
+     * between the two. An event that arrives meanwhile is queued ahead of the snapshot; it is
+     * no newer than the snapshot, which then corrects the client's view.
      */
     public SseEmitter open(UUID orderId, Supplier<Map<String, Object>> snapshot) {
         SseEmitter emitter = new SseEmitter(streamTimeoutMillis);
@@ -96,20 +161,15 @@ public class TrackingGateway implements MessageListener {
             emitter.complete();
             return emitter;
         }
-        subscribers.computeIfAbsent(orderId, k -> ConcurrentHashMap.newKeySet()).add(emitter);
+        Client client = new Client(orderId, emitter);
+        subscribers.computeIfAbsent(orderId, k -> ConcurrentHashMap.newKeySet()).add(client);
         connections.incrementAndGet();
-        emitter.onCompletion(() -> remove(orderId, emitter));
-        emitter.onTimeout(() -> finish(orderId, emitter));
-        emitter.onError(e -> remove(orderId, emitter));
+        emitter.onCompletion(client::close);
+        emitter.onTimeout(client::close);
+        emitter.onError(e -> client.close());
         Map<String, Object> snap = snapshot.get();
-        String body = json.write(snap);
-        boolean terminal = isTerminal(String.valueOf(snap.get("status")));
-        stripe(orderId).execute(() -> {
-            send(orderId, emitter, "snapshot", body);
-            if (terminal) {
-                finish(orderId, emitter);
-            }
-        });
+        client.push(new Out("snapshot", json.write(snap), false, isTerminal(String.valueOf(snap.get("status")))));
+        Thread.ofVirtual().name("sse-" + orderId).start(client::drain);
         return emitter;
     }
 
@@ -122,39 +182,25 @@ public class TrackingGateway implements MessageListener {
         } catch (RuntimeException e) {
             return;
         }
-        if (!subscribers.containsKey(orderId)) {
+        Set<Client> set = subscribers.get(orderId);
+        if (set == null || set.isEmpty()) {
             return; // nobody on this instance watches this order
         }
-        byte[] raw = message.getBody();
-        stripe(orderId).execute(() -> deliver(orderId, new String(raw, StandardCharsets.UTF_8)));
-    }
-
-    private void deliver(UUID orderId, String body) {
-        Set<SseEmitter> set = subscribers.get(orderId);
-        if (set == null || set.isEmpty()) {
-            return;
-        }
+        String body = new String(message.getBody(), StandardCharsets.UTF_8);
         var node = json.read(body);
         String type = node.path("type").asString("update");
         boolean terminal = "status".equals(type) && isTerminal(node.path("status").asString(""));
-        for (SseEmitter e : set) {
-            send(orderId, e, type, body);
-            if (terminal) {
-                finish(orderId, e);
-            }
+        Out out = new Out(type, body, "location".equals(type), terminal);
+        for (Client c : set) {
+            c.push(out);
         }
     }
 
     /** Comment line every 15 s: keeps Caddy/NAT/browser from closing an idle stream. */
     @Scheduled(fixedRate = 15_000)
     public void heartbeat() {
-        subscribers.forEach((orderId, set) -> set.forEach(e -> stripe(orderId).execute(() -> {
-            try {
-                e.send(SseEmitter.event().comment("heartbeat"));
-            } catch (IOException | IllegalStateException ex) {
-                remove(orderId, e);
-            }
-        })));
+        Out beat = new Out(null, "heartbeat", true, false);
+        subscribers.values().forEach(set -> set.forEach(c -> c.push(beat)));
     }
 
     /**
@@ -165,10 +211,7 @@ public class TrackingGateway implements MessageListener {
     public void closeAll() {
         closing = true;
         int open = connections.get();
-        subscribers.forEach((orderId, set) -> set.forEach(e -> finish(orderId, e)));
-        for (ThreadPoolExecutor s : stripes) {
-            s.shutdown();
-        }
+        subscribers.values().forEach(set -> set.forEach(Client::close));
         if (open > 0) {
             log.info("Closed {} tracking streams for shutdown", open);
         }
@@ -178,37 +221,21 @@ public class TrackingGateway implements MessageListener {
         return connections.get();
     }
 
-    private ThreadPoolExecutor stripe(UUID orderId) {
-        return stripes[Math.floorMod(orderId.hashCode(), stripes.length)];
+    /** Events not delivered because a client's outbox was full (for tests and diagnostics). */
+    long droppedCount() {
+        return dropped.get();
     }
 
     private static boolean isTerminal(String status) {
         return "DELIVERED".equals(status) || "CANCELLED".equals(status);
     }
 
-    private void send(UUID orderId, SseEmitter emitter, String event, String data) {
-        try {
-            emitter.send(SseEmitter.event().name(event).data(data, MediaType.APPLICATION_JSON));
-        } catch (IOException | IllegalStateException ex) {
-            remove(orderId, emitter);
-        }
-    }
-
-    private void finish(UUID orderId, SseEmitter emitter) {
-        remove(orderId, emitter);
-        try {
-            emitter.complete();
-        } catch (RuntimeException ignored) {
-            // already completed, or the client is gone
-        }
-    }
-
-    private void remove(UUID orderId, SseEmitter emitter) {
-        Set<SseEmitter> set = subscribers.get(orderId);
-        if (set != null && set.remove(emitter)) {
+    private void remove(Client c) {
+        Set<Client> set = subscribers.get(c.orderId);
+        if (set != null && set.remove(c)) {
             connections.decrementAndGet();
             if (set.isEmpty()) {
-                subscribers.remove(orderId, set);
+                subscribers.remove(c.orderId, set);
             }
         }
     }
@@ -219,8 +246,8 @@ public class TrackingGateway implements MessageListener {
         RedisMessageListenerContainer trackingListenerContainer(RedisConnectionFactory cf, TrackingGateway gateway) {
             RedisMessageListenerContainer c = new RedisMessageListenerContainer();
             c.setConnectionFactory(cf);
-            // onMessage only hands the message to a stripe, so it runs on the subscription
-            // thread instead of the default of one new thread per message.
+            // onMessage only parses and queues (never writes a socket), so it runs on the
+            // subscription thread: one thread, publish order kept, no thread per message.
             c.setTaskExecutor(Runnable::run);
             c.addMessageListener(gateway, new PatternTopic(TrackingState.CHANNEL_PREFIX + "*"));
             return c;

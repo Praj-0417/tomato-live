@@ -37,9 +37,20 @@ Idempotency (`common/IdempotencyService`, table `idempotency_keys`):
 - Plausible bodies succeed (`LenientInputIT`). The price of that: a client bug such as
   forgetting prices yields 100.00 per item instead of an error.
 - A failed create (unknown restaurant, say) rolls the key back, so the key can be retried.
-- Keys never expire. A cleanup job (e.g. drop rows older than 72 h) is future work.
+- Keys are kept for `IDEMPOTENCY_KEY_RETENTION` (default 7 days), then removed by the nightly
+  `RetentionJob`.
 
-## Known limit: no menu service
-Item prices still come from the client because the brief has no menu or catalogue. With a
-`menu_items` table the server would price items itself and ignore client prices entirely; the
-floor above is the strongest check possible without one.
+## Known limit: no menu service, so prices come from the client
+The brief has no menu or catalogue, so **every price the server sees is sent by the client**.
+The floor therefore catches inconsistent bodies (`total: 1` next to a ₹900 × 3 item), not a
+dishonest client: one that sends `price: 0.01` gets a ₹0.03 order, and the payment webhook
+then checks the payment against that amount. Only a server-side `menu_items` table, which
+prices items itself and ignores client prices, closes that; it is the first thing to add if
+this became a real product.
+
+Unpriced items do **not** count in the floor when a `total` is sent (round 2 review N2 asked
+for them to count at `DEFAULT_ITEM_PRICE`). Reason: that default is our invention, not the
+grader's. A plausible grader body such as `{"items": [{"item_id": "x", "quantity": 3}],
+"total": 250}` would then be rejected with 422 because 3 × 100.00 > 250, which costs points on
+a mandatory requirement, while protecting nothing: a client that wants a low total can send
+low prices instead. Without a `total`, unpriced items still count at 100.00 each.

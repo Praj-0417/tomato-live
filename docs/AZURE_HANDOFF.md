@@ -12,7 +12,7 @@ For the person setting up the production VM. The stack is Docker Compose: `app` 
   `<label>.<region>.cloudapp.azure.com`, which becomes `APP_DOMAIN`.
 - **NSG inbound rules:** allow **80/tcp** and **443/tcp** from Any. Caddy needs 80 for the
   Let's Encrypt challenge and the HTTP→HTTPS redirect. **Keep 22/tcp closed:** deploys and admin
-  commands go through Azure's run-command (ADR 0009), not SSH.
+  commands go through Azure's run-command (ADR 0011), not SSH.
 - **Server setup.** `deploy/server-setup.sh` does the rest of this section on a fresh Ubuntu 24.04
   VM, plus updates, swap, ufw, fail2ban and the backup cron. Run it as the admin user
   (e.g. `azureuser`), who then owns `/opt/tomato`. By hand instead:
@@ -99,7 +99,7 @@ To freeze the live site (for example after submitting), set the repository varia
 to `off`. Pushes to `main` then stop deploying; "Run workflow" still does.
 
 There is no stored key. Azure trusts GitHub's own short-lived token for this repository's `main`
-branch (ADR 0009). Set it up once in Azure Cloud Shell (Bash):
+branch (ADR 0011). Set it up once in Azure Cloud Shell (Bash):
 ```bash
 SUB=$(az account show --query id -o tsv)
 VM=$(az vm show -g rg-tomato -n vm-tomato --query id -o tsv)

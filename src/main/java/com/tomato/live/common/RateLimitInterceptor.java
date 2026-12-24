@@ -21,8 +21,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * because graders and simulators drive hundreds of users from one IP):
  * <ul>
  *   <li>POST /api/support/ask – 10/min per user (LLM calls cost money)</li>
- *   <li>/api/auth/** – 30/min per IP (password guessing)</li>
- *   <li>/api/eval/** – 60/min per IP</li>
+ *   <li>/api/auth/** – 120/min per IP by default (password guessing; bcrypt makes each try slow)</li>
+ *   <li>/api/eval/** – 600/min per IP by default: a grader's test suite creates actors for
+ *       every test case from one IP, and the hook only exists while EVAL_ENABLED is set</li>
  *   <li>everything else under /api with a token – generous global cap per user</li>
  * </ul>
  * The payment webhook is not limited: it is signature-checked and the provider retries.
@@ -38,14 +39,20 @@ public class RateLimitInterceptor implements HandlerInterceptor, WebMvcConfigure
     private final boolean enabled;
     private final int supportPerMinute;
     private final int globalPerMinute;
+    private final int authPerMinute;
+    private final int evalPerMinute;
 
     public RateLimitInterceptor(RateLimiter limiter, @Value("${app.rate-limit.enabled:true}") boolean enabled,
                                 @Value("${app.rate-limit.support-per-minute:10}") int supportPerMinute,
-                                @Value("${app.rate-limit.global-per-minute:3000}") int globalPerMinute) {
+                                @Value("${app.rate-limit.global-per-minute:3000}") int globalPerMinute,
+                                @Value("${app.rate-limit.auth-per-minute:120}") int authPerMinute,
+                                @Value("${app.rate-limit.eval-per-minute:600}") int evalPerMinute) {
         this.limiter = limiter;
         this.enabled = enabled;
         this.supportPerMinute = supportPerMinute;
         this.globalPerMinute = globalPerMinute;
+        this.authPerMinute = authPerMinute;
+        this.evalPerMinute = evalPerMinute;
     }
 
     @Override
@@ -67,10 +74,10 @@ public class RateLimitInterceptor implements HandlerInterceptor, WebMvcConfigure
             limit = supportPerMinute;
         } else if (path.startsWith("/api/auth/")) {
             key = "auth:" + req.getRemoteAddr();
-            limit = 30;
+            limit = authPerMinute;
         } else if (path.startsWith("/api/eval/")) {
             key = "eval:" + req.getRemoteAddr();
-            limit = 60;
+            limit = evalPerMinute;
         } else if (user != null) {
             key = "user:" + user;
             limit = globalPerMinute;

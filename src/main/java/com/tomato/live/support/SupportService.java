@@ -16,7 +16,6 @@ import com.tomato.live.support.SupportDtos.ToolUse;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,14 +46,6 @@ public class SupportService {
     private static final int MAX_LLM_ROUNDS = 4;
 
     /** Words that would assert a status. Used to catch an LLM inventing one. */
-    private static final Map<OrderStatus, List<String>> STATUS_WORDS = new EnumMap<>(Map.of(
-            OrderStatus.PLACED, List.of("placed"),
-            OrderStatus.ACCEPTED, List.of("accepted", "being prepared", "preparing"),
-            OrderStatus.READY, List.of("is ready", "ready for pickup", "ready for pick-up"),
-            OrderStatus.PICKED_UP, List.of("picked up", "picked_up", "out for delivery", "on the way to you"),
-            OrderStatus.DELIVERED, List.of("delivered"),
-            OrderStatus.CANCELLED, List.of("cancelled", "canceled")));
-
     private final SupportTools tools;
     private final DelayClassifier classifier;
     private final LlmClient llm;
@@ -79,7 +70,7 @@ public class SupportService {
     // ------------------------------------------------------------------ ask
 
     public AskResponse ask(CurrentUser me, AskRequest req) {
-        UUID orderId = resolveOrder(me, req.orderId());
+        UUID orderId = resolveOrder(me, req.orderId(), req.question());
         OrderRow order = tools.load(me, orderId); // ownership check up front: 403/404 before any model call
         String intent = intent(req.question());
         DelayClassifier.Classification delay = classify(order, orders.events(orderId));
@@ -97,9 +88,21 @@ public class SupportService {
         return askRules(me, order, intent, delay, "rules");
     }
 
-    private UUID resolveOrder(CurrentUser me, UUID requested) {
+    private static final java.util.regex.Pattern UUID_IN_TEXT = java.util.regex.Pattern.compile(
+            "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b");
+
+    /**
+     * The order the question is about: {@code order_id} if sent; else an order id written in the
+     * question itself ("where is 3f2c…?"); else, for a customer, their newest order (QA BUG-10).
+     * Ownership is checked afterwards either way.
+     */
+    private UUID resolveOrder(CurrentUser me, UUID requested, String question) {
         if (requested != null) {
             return requested;
+        }
+        var m = UUID_IN_TEXT.matcher(question == null ? "" : question);
+        if (m.find()) {
+            return UUID.fromString(m.group());
         }
         if (me.is(Role.CUSTOMER)) {
             return orders.findForUser("customer_id", me.id(), 1).stream().findFirst().map(OrderRow::id)
@@ -175,10 +178,16 @@ public class SupportService {
                 first. Never state an order status, rider position or ETA that a tool did not return; if a tool says
                 something is unknown, say it is unknown. For "why is it late" questions, use this ops classification
                 of the delay, which comes from the same data: reason=%s, delayed=%s, explanation="%s".
-                If delayed=false the order is NOT late: say it is on schedule and what happens next (for example,
-                that it is waiting for payment), and never call it delayed or late, even if the customer does.
+                If the order is DELIVERED or CANCELLED, say so plainly and do not talk about delays.
+                Otherwise, if delayed=false, say that no delay has been detected and what happens next (for
+                example, that it is waiting for payment); do not promise it is on schedule, and never call it
+                delayed or late, even if the customer does.
                 Reply in the customer's language and style (for example Hindi, or Hinglish in Latin script).
-                Do not mention internal ids, tools or JSON."""
+                Do not mention internal ids or tools in the text.
+                When you have the facts, reply with ONLY this JSON object and nothing else:
+                {"text": "<your answer to the customer>", "status_claimed": "<the order status your text states, one of
+                PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED, or null>", "eta_minutes": <the minutes your
+                text promises, or null>, "delayed": <true if your text says the order is late, else false>}"""
                 .formatted(o.id(), delay.reason(), delay.delayed(), delay.explanation())));
         messages.add(Map.of("role", "user", "content", question));
 
@@ -211,23 +220,25 @@ public class SupportService {
                 }
                 continue;
             }
-            String answer = msg.path("content").asString("").trim();
-            if (answer.isEmpty() || used.stream().noneMatch(u -> "get_order".equals(u.name()))) {
+            String content = msg.path("content").asString("").trim();
+            if (content.isEmpty() || used.stream().noneMatch(u -> "get_order".equals(u.name()))) {
                 return null; // ungrounded: fall back
             }
-            if (!consistentWithFacts(answer, o)) {
-                log.warn("LLM answer for order {} mentioned a status the tools did not return; using deterministic answer",
-                        o.id());
+            AnswerGuard.StructuredAnswer structured = parseStructured(content);
+            if (structured == null) {
+                log.info("LLM answer for order {} was not the requested JSON; using deterministic answer", o.id());
                 return askRules(me, o, intent, delay, "rules_after_llm_rejected");
             }
-            if (!consistentWithDelay(answer, delay.delayed())) {
-                log.warn("LLM answer for order {} called it late but the delay classifier says it is not; "
-                        + "using deterministic answer", o.id());
-                return askRules(me, o, intent, delay, "rules_after_llm_rejected");
-            }
-            if (!consistentWithEta(answer, used)) {
-                log.warn("LLM answer for order {} gave a time the ETA tool did not support; using deterministic answer",
-                        o.id());
+            String answer = structured.text();
+            Set<OrderStatus> seen = statusesSeen(o);
+            String problem = !AnswerGuard.fieldsAllowed(structured, seen, used, delay.delayed())
+                    ? "claimed a status, ETA or delay the tools did not support"
+                    : !AnswerGuard.statusesAllowed(answer, seen) ? "mentioned a status the order has never had"
+                    : !AnswerGuard.delayAllowed(answer, delay.delayed()) ? "called an on-schedule order late"
+                    : !AnswerGuard.durationsAllowed(answer, used) ? "gave a time the ETA tool did not support"
+                    : null;
+            if (problem != null) {
+                log.warn("LLM answer for order {} {}; using deterministic answer", o.id(), problem);
                 return askRules(me, o, intent, delay, "rules_after_llm_rejected");
             }
             return new AskResponse(answer, intent, "llm", o.id(), o.status().name(), view(delay), used);
@@ -235,9 +246,8 @@ public class SupportService {
         return null;
     }
 
-    /** True if every status the answer asserts is the current one or one the order has really been in. */
-    boolean consistentWithFacts(String answer, OrderRow o) {
-        String a = answer.toLowerCase(Locale.ROOT);
+    /** The current status plus every status the order has really been in. */
+    private Set<OrderStatus> statusesSeen(OrderRow o) {
         Set<OrderStatus> allowed = new HashSet<>();
         allowed.add(o.status());
         for (var e : orders.events(o.id())) {
@@ -245,76 +255,37 @@ public class SupportService {
                 allowed.add(OrderStatus.valueOf(e.toStatus()));
             }
         }
-        for (var entry : STATUS_WORDS.entrySet()) {
-            if (allowed.contains(entry.getKey())) {
-                continue;
-            }
-            for (String word : entry.getValue()) {
-                if (a.contains(word) && !negated(a, word)) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        return allowed;
     }
-
-    private static final java.util.regex.Pattern DURATION = java.util.regex.Pattern.compile(
-            "(\\d+)\\s*(?:-\\s*\\d+\\s*)?(min|mins|minute|minutes|hr|hrs|hour|hours)\\b");
 
     /**
-     * An answer may only state a duration if get_eta returned one, and then only a value
-     * close to it (half to 1.5× the tool's minutes, plus 2 min of rounding slack). Stops the
-     * model from saying "arriving in 5 minutes" when the ETA is unknown.
+     * Reads the model's final message: a JSON object {@code {"text", "status_claimed",
+     * "eta_minutes", "delayed"}}, possibly inside a ```json fence. Null if it is not one.
      */
-    static boolean consistentWithEta(String answer, List<ToolUse> used) {
-        var m = DURATION.matcher(answer.toLowerCase(Locale.ROOT));
-        Double etaMinutes = null;
-        for (ToolUse u : used) {
-            if ("get_eta".equals(u.name()) && u.result() instanceof Map<?, ?> r
-                    && Boolean.TRUE.equals(r.get("eta_available")) && r.get("eta_seconds") instanceof Number n) {
-                etaMinutes = n.doubleValue() / 60.0;
-            }
+    AnswerGuard.StructuredAnswer parseStructured(String content) {
+        String c = content.trim();
+        int start = c.indexOf('{');
+        int end = c.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            return null;
         }
-        while (m.find()) {
-            if (etaMinutes == null) {
-                return false;
+        try {
+            JsonNode n = json.mapper().readTree(c.substring(start, end + 1));
+            String text = n.path("text").asString("").trim();
+            if (text.isEmpty()) {
+                return null;
             }
-            double v = Double.parseDouble(m.group(1)) * (m.group(2).startsWith("h") ? 60 : 1);
-            if (v < etaMinutes * 0.5 - 2 || v > etaMinutes * 1.5 + 2) {
-                return false;
+            OrderStatus status = null;
+            String claimed = n.path("status_claimed").asString("");
+            if (!claimed.isBlank() && !"null".equalsIgnoreCase(claimed)) {
+                status = OrderStatus.valueOf(claimed.trim().toUpperCase(Locale.ROOT));
             }
+            Double eta = n.path("eta_minutes").isNumber() ? n.path("eta_minutes").asDouble() : null;
+            Boolean delayed = n.path("delayed").isBoolean() ? n.path("delayed").asBoolean() : null;
+            return new AnswerGuard.StructuredAnswer(text, status, eta, delayed);
+        } catch (RuntimeException e) {
+            return null; // not JSON, or an unknown status name
         }
-        return true;
-    }
-
-    /** "not delivered yet" / "hasn't been picked up" do not assert the status. */
-    private static final List<String> DELAY_WORDS = List.of("delayed", "delay", "is late", "running late",
-            "behind schedule", "taking longer");
-
-    /** An answer may only say the order is late when the delay classifier says so. */
-    static boolean consistentWithDelay(String answer, boolean delayed) {
-        if (delayed) {
-            return true;
-        }
-        String a = answer.toLowerCase(Locale.ROOT);
-        for (String word : DELAY_WORDS) {
-            int from = 0;
-            int i;
-            while ((i = a.indexOf(word, from)) >= 0) {
-                String before = a.substring(Math.max(0, i - 25), i);
-                if (!before.matches(".*\\b(not|n't|never|no)\\b.*")) {
-                    return false;
-                }
-                from = i + word.length();
-            }
-        }
-        return true;
-    }
-
-    private static boolean negated(String text, String word) {
-        int i = text.indexOf(word);
-        String before = text.substring(Math.max(0, i - 25), i);
-        return before.matches(".*\\b(not|n't|never|yet to be|before)\\b.*");
     }
 
     private static List<Map<String, Object>> toolSchemas() {

@@ -1,6 +1,8 @@
 package com.tomato.live.dispatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import java.time.Duration;
+import static org.awaitility.Awaitility.await;
 
 import com.tomato.live.support.IntegrationTest;
 import com.tomato.live.support.TestApi;
@@ -46,16 +48,10 @@ class DispatchIT extends IntegrationTest {
 
         String first = waitForOfferHolder(orderId, 5_000);
         // test TTL is 4 s; nobody answers
-        String second = null;
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (System.currentTimeMillis() < deadline) {
-            second = jdbc.query("SELECT rider_id::text FROM offers WHERE order_id = ?::uuid AND status = 'PENDING'",
-                    (rs, i) -> rs.getString(1), orderId).stream().findFirst().orElse(null);
-            if (second != null && !second.equals(first)) {
-                break;
-            }
-            Thread.sleep(200);
-        }
+        String second = await().atMost(Duration.ofSeconds(10)).until(
+                () -> jdbc.query("SELECT rider_id::text FROM offers WHERE order_id = ?::uuid AND status = 'PENDING'",
+                        (rs, i) -> rs.getString(1), orderId).stream().findFirst().orElse(null),
+                r -> r != null && !r.equals(first));
         assertThat(second).isNotNull().isNotEqualTo(first);
         assertThat(jdbc.queryForObject("SELECT status FROM offers WHERE order_id = ?::uuid AND rider_id = ?::uuid",
                 String.class, orderId, first)).isEqualTo("EXPIRED");
@@ -76,9 +72,9 @@ class DispatchIT extends IntegrationTest {
         // make the rider silent for 2 minutes
         redis().opsForZSet().add("riders:last_seen", a.riders().get(0).id(), System.currentTimeMillis() - 120_000);
         String orderId = api.readyOrder(a.customers().get(0), a.restaurants().get(0), 99);
-        Thread.sleep(1500);
-        assertThat(jdbc.queryForObject("SELECT count(*)::int FROM offers WHERE order_id = ?::uuid", Integer.class, orderId))
-                .isZero();
+        // nothing may happen for several worker polls
+        await().during(Duration.ofMillis(1500)).atMost(Duration.ofSeconds(3)).until(() -> jdbc.queryForObject(
+                "SELECT count(*)::int FROM offers WHERE order_id = ?::uuid", Integer.class, orderId) == 0);
         assertThat(jdbc.queryForObject(
                 "SELECT count(*)::int FROM order_events WHERE order_id = ?::uuid AND type = 'NO_RIDER_AVAILABLE'",
                 Integer.class, orderId)).isGreaterThanOrEqualTo(1);
@@ -121,7 +117,13 @@ class DispatchIT extends IntegrationTest {
             for (Thread t : threads) {
                 t.join();
             }
-            Thread.sleep(500);
+            // next round once the worker has made new offers, or everything is assigned
+            String[] riderIds = a.riders().stream().map(Actor::id).toArray(String[]::new);
+            await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+                    "SELECT count(*)::int FROM offers WHERE status = 'PENDING' AND rider_id = ANY (?::uuid[])",
+                    Integer.class, (Object) riderIds) > 0
+                    || jdbc.queryForObject("SELECT sum(active_orders)::int FROM riders WHERE id = ANY (?::uuid[])",
+                    Integer.class, (Object) riderIds) == 20);
         }
 
         Integer overbooked = jdbc.queryForObject("SELECT count(*)::int FROM riders WHERE active_orders > capacity", Integer.class);
@@ -149,17 +151,11 @@ class DispatchIT extends IntegrationTest {
         TestApi.expect(api.post("/api/riders/" + rider.id() + "/location", Map.of("lat", lat, "lng", lng), rider.token()), 200);
     }
 
-    private String waitForOfferHolder(String orderId, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            var r = jdbc.query("SELECT rider_id::text FROM offers WHERE order_id = ?::uuid AND status = 'PENDING'",
-                    (rs, i) -> rs.getString(1), orderId);
-            if (!r.isEmpty()) {
-                return r.get(0);
-            }
-            Thread.sleep(100);
-        }
-        throw new AssertionError("no offer created");
+    private String waitForOfferHolder(String orderId, long timeoutMs) {
+        return await().atMost(Duration.ofMillis(timeoutMs)).until(
+                () -> jdbc.query("SELECT rider_id::text FROM offers WHERE order_id = ?::uuid AND status = 'PENDING'",
+                        (rs, i) -> rs.getString(1), orderId).stream().findFirst().orElse(null),
+                java.util.Objects::nonNull);
     }
 
     @Autowired
