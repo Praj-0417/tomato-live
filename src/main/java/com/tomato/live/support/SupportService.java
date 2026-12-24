@@ -70,7 +70,7 @@ public class SupportService {
     // ------------------------------------------------------------------ ask
 
     public AskResponse ask(CurrentUser me, AskRequest req) {
-        UUID orderId = resolveOrder(me, req.orderId());
+        UUID orderId = resolveOrder(me, req.orderId(), req.question());
         OrderRow order = tools.load(me, orderId); // ownership check up front: 403/404 before any model call
         String intent = intent(req.question());
         DelayClassifier.Classification delay = classify(order, orders.events(orderId));
@@ -88,9 +88,21 @@ public class SupportService {
         return askRules(me, order, intent, delay, "rules");
     }
 
-    private UUID resolveOrder(CurrentUser me, UUID requested) {
+    private static final java.util.regex.Pattern UUID_IN_TEXT = java.util.regex.Pattern.compile(
+            "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b");
+
+    /**
+     * The order the question is about: {@code order_id} if sent; else an order id written in the
+     * question itself ("where is 3f2c…?"); else, for a customer, their newest order (QA BUG-10).
+     * Ownership is checked afterwards either way.
+     */
+    private UUID resolveOrder(CurrentUser me, UUID requested, String question) {
         if (requested != null) {
             return requested;
+        }
+        var m = UUID_IN_TEXT.matcher(question == null ? "" : question);
+        if (m.find()) {
+            return UUID.fromString(m.group());
         }
         if (me.is(Role.CUSTOMER)) {
             return orders.findForUser("customer_id", me.id(), 1).stream().findFirst().map(OrderRow::id)

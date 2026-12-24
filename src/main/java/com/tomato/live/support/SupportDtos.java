@@ -12,7 +12,7 @@ public final class SupportDtos {
     }
 
     /** order_id is optional for customers: their most recent order is used. */
-    public record AskRequest(UUID orderId, @NotBlank @Size(max = 500) String question) {
+    public record AskRequest(@com.fasterxml.jackson.annotation.JsonAlias({"orderId", "order"}) UUID orderId, @NotBlank @Size(max = 500) String question) {
     }
 
     public record ToolUse(String name, Map<String, Object> arguments, Object result) {

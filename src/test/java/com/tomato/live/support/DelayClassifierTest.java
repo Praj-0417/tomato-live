@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 class DelayClassifierTest {
 
-    final DelayClassifier c = new DelayClassifier(new SupportProperties(null, null, null, 0, 0, null, null, null, null, null, null, null, null, null, 20));
+    final DelayClassifier c = new DelayClassifier(new SupportProperties(null, null, null, 0, 0, null, null, null, null, null, null, null, null, null, null, null, 20));
     final OffsetDateTime now = OffsetDateTime.now();
 
     OrderRow order(OrderStatus s, String payment, UUID rider, int minutesAgo) {
@@ -54,5 +54,27 @@ class DelayClassifierTest {
         assertThat(r.reason()).isEqualTo(DelayReason.RIDER_OFFLINE);
         assertThat(c.classify(order(OrderStatus.PICKED_UP, "PAID", UUID.randomUUID(), 20), ctx(List.of(), true, 0)).delayed())
                 .isFalse();
+    }
+
+    /** QA BUG-06: an online rider who is hours late is still a delay. */
+    @Test
+    void riderStageTakingFarTooLongIsRiderDelayed() {
+        UUID rider = UUID.randomUUID();
+        OffsetDateTime threeHoursAgo = now.minusHours(3);
+        var pickedUp = new OrderRow(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), rider, OrderStatus.PICKED_UP,
+                "PAID", BigDecimal.TEN, "[]", 0, 0, 0, 0, threeHoursAgo, threeHoursAgo, threeHoursAgo, threeHoursAgo,
+                threeHoursAgo, null);
+        var r = c.classify(pickedUp, ctx(List.of(), true, 0));
+        assertThat(r.reason()).isEqualTo(DelayReason.RIDER_DELAYED);
+        assertThat(r.delayed()).isTrue();
+
+        var assigned = new OrderRow(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), rider, OrderStatus.READY,
+                "PAID", BigDecimal.TEN, "[]", 0, 0, 0, 0, threeHoursAgo, threeHoursAgo, threeHoursAgo, threeHoursAgo,
+                null, null);
+        assertThat(c.classify(assigned, ctx(List.of(), true, 0)).reason()).isEqualTo(DelayReason.RIDER_DELAYED);
+
+        var fresh = new OrderRow(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), rider, OrderStatus.PICKED_UP,
+                "PAID", BigDecimal.TEN, "[]", 0, 0, 0, 0, now, now, now, now, now.minusMinutes(5), null);
+        assertThat(c.classify(fresh, ctx(List.of(), true, 0)).delayed()).isFalse();
     }
 }

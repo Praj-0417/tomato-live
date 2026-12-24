@@ -78,10 +78,12 @@ public class DelayClassifier {
                     return new Classification(DelayReason.NO_RIDER_AVAILABLE, true,
                             "No free rider has been found near the restaurant yet", ev);
                 }
-                return riderStage(o, c, ev, "Rider is on the way to the restaurant");
+                return riderStage(o, c, ev, o.assignedAt(), props.pickupSla(), "minutes_since_assigned",
+                        "Rider is on the way to the restaurant", "The rider is taking longer than usual to pick up the order");
             }
             case PICKED_UP -> {
-                return riderStage(o, c, ev, "Rider is on the way to you");
+                return riderStage(o, c, ev, o.pickedUpAt(), props.deliverySla(), "minutes_since_picked_up",
+                        "Rider is on the way to you", "Delivery is taking longer than usual");
             }
             default -> {
                 return new Classification(DelayReason.NONE, false, "", ev);
@@ -89,11 +91,19 @@ public class DelayClassifier {
         }
     }
 
-    private Classification riderStage(OrderRow o, Context c, Map<String, Object> ev, String onTrack) {
+    /** With a rider: offline first (the likely cause), then how long this stage has taken (QA BUG-06). */
+    private Classification riderStage(OrderRow o, Context c, Map<String, Object> ev, OffsetDateTime stageStart,
+                                      Duration sla, String evidenceKey, String onTrack, String late) {
         ev.put("rider_online", c.riderOnline());
         if (Boolean.FALSE.equals(c.riderOnline())) {
             return new Classification(DelayReason.RIDER_OFFLINE, true,
                     "The rider's app has stopped sending location updates", ev);
+        }
+        OffsetDateTime start = stageStart == null ? o.updatedAt() : stageStart;
+        Duration taken = Duration.between(start, c.now());
+        ev.put(evidenceKey, taken.toMinutes());
+        if (taken.compareTo(sla) > 0) {
+            return new Classification(DelayReason.RIDER_DELAYED, true, late, ev);
         }
         return new Classification(DelayReason.NONE, false, onTrack, ev);
     }

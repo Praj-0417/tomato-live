@@ -104,6 +104,10 @@ public class EvalService {
         double theta = rnd.nextDouble() * 2 * Math.PI;
         double dLat = (r * Math.cos(theta)) / 111_320d;
         double dLng = (r * Math.sin(theta)) / (111_320d * Math.cos(Math.toRadians(lat)));
-        return new double[]{lat + dLat, lng + dLng};
+        // Redis GEO only stores latitudes within ±85.05112878 (and longitudes within ±180)
+        double outLat = Math.max(-85.05, Math.min(85.05, lat + dLat));
+        double outLng = lng + dLng;
+        outLng = outLng > 180 ? outLng - 360 : outLng < -180 ? outLng + 360 : outLng;
+        return new double[]{outLat, outLng};
     }
 }

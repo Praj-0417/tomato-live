@@ -7,7 +7,7 @@ live tracking over Server-Sent Events with an updating ETA, and AI support groun
 calls. Built for the India AI Open Round 2 brief ([docs/BRIEF.md](docs/BRIEF.md)).
 
 - **Live:** https://tomato-live-pranav.malaysiawest.cloudapp.azure.com · API docs at **`/docs`** · health at `/actuator/health`
-- **Design:** [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [WALKTHROUGH.md](docs/WALKTHROUGH.md)
+- **Design:** [ARCHITECTURE.md](ARCHITECTURE.md) · [WALKTHROUGH.md](docs/WALKTHROUGH.md)
   (double assignment, late accepts, location write scaling) · [ADRs](docs/adr) · [research](docs/RESEARCH.md)
 
 ## Guarantees, and where they live
@@ -178,7 +178,7 @@ invariants in SQL. Last local stress run (prod compose stack, batching and surge
 ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and delivered,
 **0 double assignments, 0 capacity breaches**, READY → assigned p50 ≈ 0.5 s.
 
-`./mvnw verify`: 110 tests (52 unit, 58 integration), 86% instruction coverage
+`./mvnw verify`: 208 tests (134 unit, 74 integration), 90% instruction coverage
 (report in `target/site/jacoco-merged`).
 
 ## Feature status

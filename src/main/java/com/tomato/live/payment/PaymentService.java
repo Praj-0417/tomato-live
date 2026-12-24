@@ -112,10 +112,17 @@ public class PaymentService {
                 return response(event.id(), false, "refund_required",
                         "Order was cancelled; payment recorded and flagged for refund");
             }
-            // a different event id for an order that is already paid: record, change nothing
+            // a different event id for an order that is already paid: the customer may have paid
+            // twice. Change nothing, but leave a trace ops can find (QA BUG-12).
+            orders.addEvent(event.orderId(), "SECOND_PAYMENT_ON_PAID_ORDER", null, null, null, "PAYMENT_PROVIDER",
+                    json.write(Map.of("event_id", event.id(), "amount", event.amount())));
+            log.warn("Second payment {} of {} for already-paid order {}; check for a refund",
+                    event.id(), event.amount(), event.orderId());
             return response(event.id(), false, "already_paid", "Order was already paid");
         });
     }
+
+    static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999.99");
 
     private record Event(String id, String type, UUID orderId, BigDecimal amount) {
     }
@@ -126,6 +133,9 @@ public class PaymentService {
             root = json.read(rawBody);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("MALFORMED_JSON", "Webhook body is not valid JSON");
+        }
+        if (com.tomato.live.common.NoNulStrings.containsNul(root)) {
+            throw ApiException.badRequest("MALFORMED_JSON", "Strings must not contain the NUL character");
         }
         String id = text(root, "id");
         String type = text(root, "type");
@@ -154,6 +164,10 @@ public class PaymentService {
         }
         if (amount.signum() < 0) {
             throw ApiException.badRequest("VALIDATION_ERROR", "data.amount must not be negative");
+        }
+        if (amount.compareTo(MAX_AMOUNT) > 0) {
+            // NUMERIC(12,2): anything larger cannot be an order total and would fail the insert
+            throw ApiException.badRequest("VALIDATION_ERROR", "data.amount is too large");
         }
         return new Event(id, type, orderId, amount);
     }

@@ -14,9 +14,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>Distance: haversine × a road factor (streets are not straight lines). Before pickup
  * the route is rider → restaurant → customer; after pickup it is rider → customer.
- * Speed: the rider's rolling (EMA) speed from recent pings, clamped to a sane band;
- * when we have no usable speed (first ping, stopped at a light) we fall back to an
- * average city speed so the ETA does not jump to infinity.
+ * Speed: the rider's rolling (EMA) speed from recent pings, clamped between a floor
+ * (60% of the city average, so a red light slows the ETA a little instead of sending it to
+ * infinity) and a sane maximum; with no speed yet (first ping) the city average is used.
  *
  * <p>Batched rider (two orders): {@link #computeRoute} plans the shortest route through all
  * remaining stops, each pickup before its drop, as the batching strategy assumes (ADR 0009),
@@ -30,7 +30,13 @@ public class EtaCalculator {
     }
 
     static final double ROAD_FACTOR = 1.3;
-    static final double MIN_SPEED_MPS = 1.5;
+    /**
+     * The slowest speed an ETA assumes, as a share of the city average. A rider stopped at a
+     * light has a rolling speed near zero; without a floor the ETA climbed with every ping and
+     * then snapped back once the speed fell below a cut-off (QA BUG-07). With it, a stop slows
+     * the ETA smoothly to at most 1/0.6 of the city-average estimate and never jumps back.
+     */
+    static final double FLOOR_SHARE_OF_CITY = 0.6;
     static final double MAX_SPEED_MPS = 16.0;
 
     private final double citySpeedMps;
@@ -49,10 +55,10 @@ public class EtaCalculator {
                     + Geo.haversineMeters(restaurantLat, restaurantLng, dropLat, dropLng);
         }
         meters *= ROAD_FACTOR;
-        boolean useRolling = rollingSpeedMps != null && rollingSpeedMps >= MIN_SPEED_MPS;
-        double speed = useRolling ? Math.min(rollingSpeedMps, MAX_SPEED_MPS) : citySpeedMps;
+        double speed = speed(rollingSpeedMps);
+        String source = source(rollingSpeedMps);
         return new Eta(Math.round(meters / speed), Math.round(meters * 10) / 10.0, Math.round(speed * 100) / 100.0,
-                useRolling ? "rolling" : "city_average");
+                source);
     }
 
     /** One order the rider carries: where it is picked up and dropped, and whether it already was picked up. */
@@ -85,8 +91,8 @@ public class EtaCalculator {
         double[] bestMeters = {Double.MAX_VALUE};
         search(riderLat, riderLng, stops, new ArrayList<>(), new boolean[stops.size()], 0, best, bestMeters);
 
-        boolean useRolling = rollingSpeedMps != null && rollingSpeedMps >= MIN_SPEED_MPS;
-        double speed = useRolling ? Math.min(rollingSpeedMps, MAX_SPEED_MPS) : citySpeedMps;
+        double speed = speed(rollingSpeedMps);
+        String source = source(rollingSpeedMps);
         Map<UUID, Eta> out = new HashMap<>();
         double lat = riderLat;
         double lng = riderLng;
@@ -98,7 +104,7 @@ public class EtaCalculator {
             if (st.drop()) {
                 double road = meters * ROAD_FACTOR;
                 out.put(legs.get(st.leg()).orderId(), new Eta(Math.round(road / speed), Math.round(road * 10) / 10.0,
-                        Math.round(speed * 100) / 100.0, useRolling ? "rolling" : "city_average"));
+                        Math.round(speed * 100) / 100.0, source));
             }
         }
         return out;
@@ -137,6 +143,21 @@ public class EtaCalculator {
             }
         }
         return false;
+    }
+
+    /** Rolling speed, kept between the floor and a sane maximum; city average with no speed yet. */
+    double speed(Double rollingSpeedMps) {
+        if (rollingSpeedMps == null) {
+            return citySpeedMps;
+        }
+        return Math.min(MAX_SPEED_MPS, Math.max(rollingSpeedMps, citySpeedMps * FLOOR_SHARE_OF_CITY));
+    }
+
+    private String source(Double rollingSpeedMps) {
+        if (rollingSpeedMps == null) {
+            return "city_average";
+        }
+        return rollingSpeedMps < citySpeedMps * FLOOR_SHARE_OF_CITY ? "slow_floor" : "rolling";
     }
 
     public double citySpeedMps() {

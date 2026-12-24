@@ -34,7 +34,8 @@ class EtaCalculatorTest {
         var crazy = eta.compute(12.0, 77.0, true, 0, 0, 12.01, 77.0, 90.0);
         assertThat(moving.speedSource()).isEqualTo("rolling");
         assertThat(moving.etaSeconds()).isLessThan(stopped.etaSeconds());
-        assertThat(stopped.speedSource()).isEqualTo("city_average");
+        assertThat(stopped.speedSource()).isEqualTo("slow_floor");
+        assertThat(stopped.speedMps()).isEqualTo(3.0); // 60% of the 5 m/s city speed
         assertThat(crazy.speedMps()).isEqualTo(EtaCalculator.MAX_SPEED_MPS);
     }
 
@@ -75,5 +76,18 @@ class EtaCalculatorTest {
                 new EtaCalculator.Leg(b, false, 11.99, 77.0, 12.0, 77.0)), null);
         // B's ETA must cover at least rider -> its restaurant -> its drop (2.2 km raw)
         assertThat(route.get(b).remainingMeters()).isGreaterThanOrEqualTo(2880);
+    }
+
+    /** QA BUG-07: as a stopped rider's rolling speed decays, the ETA only rises, smoothly. */
+    @Test
+    void decayingSpeedNeverMakesTheEtaJumpBack() {
+        long previous = 0;
+        for (double v = 5.0; v >= 0.05; v *= 0.7) {
+            long e = eta.compute(12.0, 77.0, true, 0, 0, 12.01, 77.0, v).etaSeconds();
+            assertThat(e).isGreaterThanOrEqualTo(previous);
+            previous = e;
+        }
+        long cityEstimate = eta.compute(12.0, 77.0, true, 0, 0, 12.01, 77.0, null).etaSeconds();
+        assertThat(previous).isLessThanOrEqualTo(Math.round(cityEstimate / 0.6) + 1);
     }
 }

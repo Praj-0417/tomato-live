@@ -80,6 +80,24 @@ class SupportIT extends IntegrationTest {
         var r = TestApi.expect(api.get("/api/support/delays?all=true", admin), 200).body();
         assertThat(r.get("orders").isArray()).isTrue();
         assertThat(r.get("orders").valueStream().map(o -> o.get("reason").asString()))
-                .allMatch(s -> s.matches("NO_RIDER_AVAILABLE|RESTAURANT_SLOW|RIDER_OFFLINE|PAYMENT_PENDING|HIGH_DEMAND|NONE"));
+                .allMatch(s -> s.matches("NO_RIDER_AVAILABLE|RESTAURANT_SLOW|RIDER_OFFLINE|RIDER_DELAYED|PAYMENT_PENDING|HIGH_DEMAND|NONE"));
+    }
+
+    /** QA BUG-10: an order id written in the question picks that order, and the camelCase field works. */
+    @Test
+    void orderIdInTheQuestionOrCamelCaseFieldIsUsed() {
+        var a = api.actors(0, 1, 1, 2, TestApi.randomPoint());
+        var c = a.customers().get(0);
+        String older = api.createOrder(c, a.restaurants().get(0), java.util.UUID.randomUUID().toString(), 40)
+                .body().get("id").asString();
+        api.createOrder(c, a.restaurants().get(0), java.util.UUID.randomUUID().toString(), 60);
+
+        var byText = TestApi.expect(api.post("/api/support/ask",
+                Map.of("question", "Where is order " + older + "?"), c.token()), 200).body();
+        assertThat(byText.get("order_id").asString()).isEqualTo(older);
+
+        var byCamel = TestApi.expect(api.post("/api/support/ask",
+                Map.of("orderId", older, "question", "where is it"), c.token()), 200).body();
+        assertThat(byCamel.get("order_id").asString()).isEqualTo(older);
     }
 }

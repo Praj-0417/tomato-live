@@ -1,4 +1,4 @@
-# ADR 0009: Deploy through Azure sign-in, without stored keys
+# ADR 0011: Deploy through Azure sign-in, without stored keys
 
 Status: accepted
 

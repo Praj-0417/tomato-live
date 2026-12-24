@@ -4,7 +4,7 @@ A modular monolith: one Spring Boot app, one package per module. PostgreSQL hold
 truth and every safety rule. Redis holds hot, rebuildable state: rider positions,
 presence and tracking fan-out. Dispatch is a Postgres job queue drained by a scheduled
 worker inside the same app, never inside an HTTP request. Decisions are recorded in
-[docs/adr](adr/), and the background reading is in [RESEARCH.md](RESEARCH.md).
+[docs/adr](docs/adr/), and the background reading is in [RESEARCH.md](docs/RESEARCH.md).
 
 ## Components
 
@@ -361,7 +361,8 @@ instance on one VM, which is what the brief needs.
   `RESTAURANT_SLOW` (paid but not accepted > 5 min, or preparing > 20 min),
   `NO_RIDER_AVAILABLE` (READY, no rider, dispatcher logged `NO_RIDER_AVAILABLE` or > 2 min),
   `HIGH_DEMAND` (same, while ≥ 20 READY orders wait system-wide), `RIDER_OFFLINE` (assigned
-  rider silent > 60 s). Admin view: `GET /api/support/delays`.
+  rider silent > 60 s), `RIDER_DELAYED` (online rider, but not picked up 20 min after
+  assignment or not delivered 40 min after pickup). Admin view: `GET /api/support/delays`.
 - Rate limits (`RateLimitInterceptor`, Redis fixed window): 10/min per user on ask, 120/min per
   IP on auth, 600/min per IP on eval (a grader suite creates actors per test from one IP),
   3000/min per user elsewhere; webhook exempt. All are env-configurable (`.env.example`).

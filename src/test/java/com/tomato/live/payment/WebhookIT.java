@@ -120,6 +120,21 @@ class WebhookIT extends IntegrationTest {
                 Integer.class, order)).isEqualTo(1);
     }
 
+    /** QA BUG-12: a second, different payment for a paid order leaves a trace for ops. */
+    @Test
+    void secondPaymentOnAPaidOrderIsRecordedOnTheTimeline() {
+        String order = newOrder(100);
+        String first = body("evt_" + UUID.randomUUID(), order, 100);
+        assertThat(send(first, TestApi.sign(first, TestApi.now())).status()).isEqualTo(200);
+        String second = body("evt_" + UUID.randomUUID(), order, 100);
+        var r = send(second, TestApi.sign(second, TestApi.now()));
+
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.body().get("result").asString()).isEqualTo("already_paid");
+        assertThat(jdbc.queryForObject("SELECT count(*)::int FROM order_events WHERE order_id = ?::uuid "
+                + "AND type = 'SECOND_PAYMENT_ON_PAID_ORDER'", Integer.class, order)).isEqualTo(1);
+    }
+
     @Test
     void unknownOrderIs404() {
         String b = body("evt_" + UUID.randomUUID(), UUID.randomUUID().toString(), 10);

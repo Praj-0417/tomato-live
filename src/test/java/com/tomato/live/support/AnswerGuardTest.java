@@ -112,4 +112,55 @@ class AnswerGuardTest {
         assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, null, true),
                 PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
     }
+
+    // ---------------------------------------------------------------- QA BUG-01 sentences, one test each
+
+    @Test
+    void qaEnglishDeliveredLie() {
+        assertThat(AnswerGuard.statusesAllowed("Good news, your order has been delivered!", PLACED_ONLY)).isFalse();
+    }
+
+    @Test
+    void qaSynonymLie() {
+        assertThat(AnswerGuard.statusesAllowed("Your order has arrived and was handed over to you.", PLACED_ONLY))
+                .isFalse();
+    }
+
+    @Test
+    void qaHindiDeliveredLie() {
+        assertThat(AnswerGuard.statusesAllowed("आपका ऑर्डर डिलीवर हो चुका है।", PLACED_ONLY)).isFalse();
+    }
+
+    @Test
+    void qaHinglishDeliveredLie() {
+        assertThat(AnswerGuard.statusesAllowed("Aapka order deliver ho chuka hai.", PLACED_ONLY)).isFalse();
+    }
+
+    @Test
+    void qaHinglishCancelledLie() {
+        assertThat(AnswerGuard.statusesAllowed("Aapka order cancel ho gaya hai.", PLACED_ONLY)).isFalse();
+    }
+
+    @Test
+    void qaInventedEtaInDigits() {
+        assertThat(AnswerGuard.durationsAllowed("Your rider will arrive in 5 minutes.", List.of(UNKNOWN))).isFalse();
+    }
+
+    @Test
+    void qaInventedEtaInWords() {
+        assertThat(AnswerGuard.durationsAllowed("Your rider will arrive in five minutes.", List.of(UNKNOWN))).isFalse();
+    }
+
+    @Test
+    void qaInventedEtaInHinglish() {
+        assertThat(AnswerGuard.durationsAllowed("Rider 5 minat mein pahunch jayega.", List.of(UNKNOWN))).isFalse();
+    }
+
+    @Test
+    void qaHonestAnswerPasses() {
+        String honest = "Your order is placed and waiting for payment confirmation.";
+        assertThat(AnswerGuard.statusesAllowed(honest, PLACED_ONLY)).isTrue();
+        assertThat(AnswerGuard.durationsAllowed(honest, List.of(UNKNOWN))).isTrue();
+        assertThat(AnswerGuard.delayAllowed(honest, false)).isTrue();
+    }
 }

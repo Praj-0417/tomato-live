@@ -31,7 +31,7 @@ public final class OrderDtos {
      */
     public record CreateOrderRequest(
             @NotNull @JsonAlias({"restaurantId", "restaurant"}) UUID restaurantId,
-            @Size(max = 50) List<@Valid Item> items,
+            @Size(max = 50) List<@NotNull @Valid Item> items,
             @DecimalMin("0.01") @DecimalMax("1000000") @Digits(integer = 10, fraction = 2) @JsonAlias({"amount"}) BigDecimal total,
             @Valid @JsonAlias({"drop", "dropoff", "delivery_location", "deliveryLocation"}) LatLng delivery) {
     }
