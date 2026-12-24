@@ -102,15 +102,26 @@ class AnswerGuardTest {
     @Test
     void structuredFieldsMustMatchTheFacts() {
         var ok = new StructuredAnswer("x", OrderStatus.PLACED, null, false);
-        assertThat(AnswerGuard.fieldsAllowed(ok, PLACED_ONLY, List.of(UNKNOWN), false)).isTrue();
+        assertThat(AnswerGuard.fieldsAllowed(ok, OrderStatus.PLACED, List.of(UNKNOWN), false)).isTrue();
         assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", OrderStatus.DELIVERED, null, false),
-                PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
-        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, 5.0, false),
-                PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
-        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, 10.0, false),
-                PLACED_ONLY, List.of(TEN_MIN), false)).isTrue();
-        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, null, true),
-                PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
+                OrderStatus.PLACED, List.of(UNKNOWN), false)).isFalse();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", OrderStatus.PLACED, 5.0, false),
+                OrderStatus.PLACED, List.of(UNKNOWN), false)).isFalse();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", OrderStatus.PLACED, 10.0, false),
+                OrderStatus.PLACED, List.of(TEN_MIN), false)).isTrue();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", OrderStatus.PLACED, null, true),
+                OrderStatus.PLACED, List.of(UNKNOWN), false)).isFalse();
+    }
+
+    /** QA re-test of 1afbc99: claims the word lists can't see are caught because the fields are required. */
+    @Test
+    void missingStatusOrDelayFieldIsRejected() {
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("Your food reached your doorstep, enjoy your meal!",
+                null, null, false), OrderStatus.PLACED, List.of(UNKNOWN), false)).isFalse();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("உங்கள் ஆர்டர் டெலிவரி செய்யப்பட்டது.",
+                null, null, false), OrderStatus.PLACED, List.of(UNKNOWN), false)).isFalse();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", OrderStatus.PLACED, null, null),
+                OrderStatus.PLACED, List.of(UNKNOWN), false)).isFalse();
     }
 
     // ---------------------------------------------------------------- QA BUG-01 sentences, one test each

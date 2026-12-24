@@ -182,11 +182,12 @@ public class SupportService {
                 Otherwise, if delayed=false, say that no delay has been detected and what happens next (for
                 example, that it is waiting for payment); do not promise it is on schedule, and never call it
                 delayed or late, even if the customer does.
-                Reply in the customer's language and style (for example Hindi, or Hinglish in Latin script).
+                Reply in English, Hindi or Hinglish (Hindi in Latin script), matching the customer; for any other
+                language reply in English.
                 Do not mention internal ids or tools in the text.
                 When you have the facts, reply with ONLY this JSON object and nothing else:
-                {"text": "<your answer to the customer>", "status_claimed": "<the order status your text states, one of
-                PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED, or null>", "eta_minutes": <the minutes your
+                {"text": "<your answer to the customer>", "status_claimed": "<the order's current status as get_order returned it,
+                one of PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED>", "eta_minutes": <the minutes your
                 text promises, or null>, "delayed": <true if your text says the order is late, else false>}"""
                 .formatted(o.id(), delay.reason(), delay.delayed(), delay.explanation())));
         messages.add(Map.of("role", "user", "content", question));
@@ -231,7 +232,7 @@ public class SupportService {
             }
             String answer = structured.text();
             Set<OrderStatus> seen = statusesSeen(o);
-            String problem = !AnswerGuard.fieldsAllowed(structured, seen, used, delay.delayed())
+            String problem = !AnswerGuard.fieldsAllowed(structured, o.status(), used, delay.delayed())
                     ? "claimed a status, ETA or delay the tools did not support"
                     : !AnswerGuard.statusesAllowed(answer, seen) ? "mentioned a status the order has never had"
                     : !AnswerGuard.delayAllowed(answer, delay.delayed()) ? "called an on-schedule order late"
