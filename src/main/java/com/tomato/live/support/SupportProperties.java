@@ -19,13 +19,15 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param acceptSla         paid order not accepted by the restaurant within this → RESTAURANT_SLOW
  * @param prepSla           accepted but not READY within this → RESTAURANT_SLOW
  * @param assignSla         READY without a rider for longer than this → NO_RIDER_AVAILABLE / HIGH_DEMAND
+ * @param pickupSla         rider assigned but order not picked up within this → RIDER_DELAYED
+ * @param deliverySla       picked up but not delivered within this → RIDER_DELAYED
  * @param highDemandBacklog this many READY-but-unassigned orders system-wide means HIGH_DEMAND
  */
 @ConfigurationProperties(prefix = "app.support")
 public record SupportProperties(String llmBaseUrl, String llmApiKey, String llmModel, int llmRequestsPerMinute,
                                 int llmRequestsPerDay, String azureEndpoint, String azureApiKey, String azureDeployment, String azureApiVersion,
                                 Duration llmTimeout, Duration paymentGrace, Duration acceptSla, Duration prepSla,
-                                Duration assignSla, int highDemandBacklog) {
+                                Duration assignSla, Duration pickupSla, Duration deliverySla, int highDemandBacklog) {
 
     public SupportProperties {
         azureApiVersion = azureApiVersion == null || azureApiVersion.isBlank() ? "2024-10-21" : azureApiVersion;
@@ -36,6 +38,8 @@ public record SupportProperties(String llmBaseUrl, String llmApiKey, String llmM
         acceptSla = acceptSla == null ? Duration.ofMinutes(5) : acceptSla;
         prepSla = prepSla == null ? Duration.ofMinutes(20) : prepSla;
         assignSla = assignSla == null ? Duration.ofMinutes(2) : assignSla;
+        pickupSla = pickupSla == null ? Duration.ofMinutes(20) : pickupSla;
+        deliverySla = deliverySla == null ? Duration.ofMinutes(40) : deliverySla;
         highDemandBacklog = highDemandBacklog <= 0 ? 20 : highDemandBacklog;
     }
 

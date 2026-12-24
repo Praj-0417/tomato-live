@@ -3,7 +3,7 @@
 Plain-language answers to the three questions the brief says the walkthrough will ask, with
 pointers to classes and methods (`Class.method`), which stay valid when lines move. Classes
 live under `src/main/java/com/tomato/live/<module>/`. Background is in
-[ARCHITECTURE.md](ARCHITECTURE.md) and [adr/](adr/).
+[ARCHITECTURE.md](../ARCHITECTURE.md) and [adr/](adr/).
 
 ## 1. How do you prevent double assignment?
 
@@ -111,8 +111,9 @@ Per ping, in `location/LocationService.ping`:
   and the orders the rider carries (`SMEMBERS rider:{id}:orders`).
 - **One pipelined write** (`rider/RiderPresence.record`): `GEOADD riders:geo`,
   `ZADD riders:last_seen`, `HSET rider:{id}:loc`, `EXPIRE`.
-- **For each carried order**, an ETA plus a `PUBLISH track:order:{id}`. The SSE gateway hands
-  each message to a fixed per-order thread ("stripe"), so events stay in order (ADR 0008).
+- **For each carried order**, an ETA plus a `PUBLISH track:order:{id}`. The SSE gateway puts
+  each message on the outbox of every client watching that order; each client's own virtual
+  thread writes its outbox in order, so a slow phone only delays itself (ADR 0008).
 - **Postgres** only when a rider comes back after silence (`RiderRepository.markOnline`).
 
 **Numbers.** 5,000 riders ÷ 5 s = 1,000 pings/s, about 7–9k Redis commands/s. One Redis node
@@ -163,7 +164,7 @@ never overbook a rider. Evidence: `BatchingAndSurgeIT`, offers stored with `kind
 
 ## 6. Evidence
 
-- `./mvnw verify`: 110 tests (52 unit, 58 integration), 86% instruction coverage (JaCoCo).
+- `./mvnw verify`: 213 tests (139 unit, 74 integration), 90% instruction coverage (JaCoCo).
 - Simulator, local stress run (100 riders, 300 orders in 2 minutes, 5% of offers ignored on
   purpose): 300/300 assigned and delivered, 0 double assignments, 0 capacity breaches, READY →
   assigned p50 ≈ 0.5 s; ignored offers moved on after the 30 s window. Batching and surge on.

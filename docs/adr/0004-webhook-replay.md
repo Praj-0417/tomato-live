@@ -23,7 +23,8 @@ points the other way.
   total → 422 `AMOUNT_MISMATCH`. Both roll the transaction back, so the event-id row disappears too,
   and a corrected retry with the same id still works.
 - Other cases: other event types → 200 `result: "ignored"`. A new event id for an already
-  paid order → 200 `result: "already_paid"`. Bad JSON → 400 `MALFORMED_JSON`.
+  paid order → 200 `result: "already_paid"`, plus a `SECOND_PAYMENT_ON_PAID_ORDER` timeline
+  event and a WARN log, because the customer may have been charged twice. Bad JSON → 400 `MALFORMED_JSON`.
 
 ## Consequences
 - 10 parallel deliveries of one event give exactly one 200 and nine 409s, and one

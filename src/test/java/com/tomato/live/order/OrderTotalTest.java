@@ -52,4 +52,11 @@ class OrderTotalTest {
         assertThatThrownBy(() -> OrderService.resolveTotal(new CreateOrderRequest(r, null, null, null)))
                 .isInstanceOf(ApiException.class);
     }
+
+    /** ADR 0002: with a sent total, unpriced items don't raise the floor (grader bodies must not 422). */
+    @Test
+    void sentTotalWithUnpricedItemsIsKept() {
+        var req = new CreateOrderRequest(r, List.of(new Item(null, "sku-1", null, 3)), new BigDecimal("250"), null);
+        assertThat(OrderService.resolveTotal(req)).isEqualByComparingTo("250.00");
+    }
 }

@@ -9,7 +9,7 @@ The brief also wants riders silent for 60 s marked offline.
 
 ## Decision
 Redis keys (`location/RiderPresence`):
-- `riders:geo`: GEO set of online riders. `GEOSEARCH FROMLONLAT BYRADIUS ASC COUNT 50 WITHDIST`
+- `riders:geo`: GEO set of online riders. `GEOSEARCH FROMLONLAT BYRADIUS ASC COUNT 500 WITHDIST`
   serves dispatch, with radii widening 1 → 2 → 4 → 8 km.
 - `riders:last_seen`: ZSET scored by the last ping time in epoch ms.
 - `rider:{id}:loc`: hash of lat, lng, ts and the smoothed speed, with a 1-day TTL. Feeds ETA and support.
@@ -36,7 +36,7 @@ Speed: the client's `speed_mps`, else distance/time since the last ping; EMA α 
 - Redis becomes a hard dependency for dispatch and tracking. Compose runs it with AOF
   (`appendonly yes`) and `noeviction`. A Redis outage stops dispatch but can never cause an
   unsafe assignment, because assignment is decided in Postgres.
-- `COUNT 50` means that if the 50 nearest riders are all busy, free riders farther out are
+- `COUNT 500` means that if the 500 nearest riders are all busy, free riders farther out are
   not seen for that order. Fine at the brief's scale; see "What's next" in WALKTHROUGH.
 
 ## Addendum: what counts as "silent"

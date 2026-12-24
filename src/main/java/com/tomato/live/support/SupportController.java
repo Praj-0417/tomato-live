@@ -52,7 +52,7 @@ public class SupportController {
     @GetMapping("/api/support/delays")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Ops view (admin): active orders with their delay reason: NO_RIDER_AVAILABLE, "
-            + "RESTAURANT_SLOW, RIDER_OFFLINE, PAYMENT_PENDING, HIGH_DEMAND")
+            + "RESTAURANT_SLOW, RIDER_OFFLINE, RIDER_DELAYED, PAYMENT_PENDING, HIGH_DEMAND")
     public Map<String, List<DelayedOrder>> delays(@RequestParam(defaultValue = "false") boolean all,
                                                   @RequestParam(defaultValue = "100") @Min(1) @Max(500) int limit) {
         return Map.of("orders", support.delayedOrders(all, limit));

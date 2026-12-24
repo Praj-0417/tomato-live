@@ -26,11 +26,18 @@ is one-way (server → client), passes through Caddy, and the app may run as N i
   `TRACKING_STREAM_TIMEOUT` (30 min; `EventSource` reconnects by itself and gets a fresh
   snapshot), and on `ContextClosedEvent`, before the web server's graceful shutdown waits for
   active requests. Without that, one open stream made every shutdown hang until it was killed.
-- **Ordering and threads:** the Redis listener runs on the subscription thread and only hands
-  each message to one of a fixed set of single-thread "stripes", chosen by order id. Events for
-  one order stay in order, the thread count is fixed, and each stripe's queue is bounded (the
-  oldest events are dropped and counted if a stripe falls 10,000 behind). The stream is
-  registered before the snapshot is built and the snapshot goes through the same stripe, so no
+- **Ordering and threads:** the Redis listener runs on the one subscription thread and only
+  parses each message and puts it on the outbox of every client watching that order; it never
+  writes a socket, so it never blocks. Each client has its own outbox (256 events) written by
+  its own virtual thread, so events reach a client in publish order and a slow client (full
+  TCP buffer) delays only itself. Earlier versions shared 4 "stripe" threads, where one slow
+  phone stalled a quarter of all orders (round 2 review m2).
+- **What may be dropped:** only `location` updates and heartbeats, which the next one replaces.
+  A full outbox first discards its pending locations to make room for a snapshot, a status
+  change or the end of stream; if those still don't fit, the client is hopelessly behind and
+  its stream is closed, and EventSource reconnects to a fresh snapshot. (The old stripe queues
+  dropped the *oldest* task, which could be a DELIVERED event, leaving the stream open for
+  30 min: round 2 review m1.) The stream is registered before the snapshot is built, so no
   event falls between the two.
 - **Proxy:** Caddy `flush_interval -1` and **no `encode`** directive, since compression buffers
   SSE (caddy#6293). The app also sends `X-Accel-Buffering: no` and `Cache-Control: no-cache`.

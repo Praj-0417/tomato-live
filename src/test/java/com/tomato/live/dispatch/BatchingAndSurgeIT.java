@@ -42,6 +42,26 @@ class BatchingAndSurgeIT extends IntegrationTest {
                 .isEqualTo(2);
     }
 
+    /** Round 2 review m5: the batch partner is outside the first search radius, the idle rider inside. */
+    @Test
+    void batchPartnerBeyondTheNearestFreeRiderIsStillFound() {
+        double[] p = TestApi.randomPoint();
+        Actor restaurant = register("restaurant", p[0] + 0.001, p[1], null);
+        Actor customer = api.actors(0, 0, 1, 2, p).customers().get(0);
+        Actor busy = register("rider", null, null, 2);
+        api.ping(busy, p[0] - 0.011, p[1]); // ~1.3 km south of the restaurant
+        String a = readyOrder(customer, restaurant, p[0] + 0.03, p[1]);
+        TestApi.expect(api.accept(busy, api.awaitOffer(busy, a)), 200);
+
+        Actor idle = register("rider", null, null, 2);
+        api.ping(idle, p[0] + 0.009, p[1]); // ~0.9 km: inside the first 1 km tier
+
+        String b = readyOrder(customer, restaurant, p[0] + 0.032, p[1]);
+        String offerId = api.awaitOffer(busy, b);
+
+        assertThat(offerFor(busy, offerId).get("kind").asString()).isEqualTo("BATCH");
+    }
+
     @Test
     void orderGoingTheOtherWayGoesToAnIdleRiderInstead() {
         double[] p = TestApi.randomPoint();

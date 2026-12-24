@@ -4,7 +4,7 @@ A modular monolith: one Spring Boot app, one package per module. PostgreSQL hold
 truth and every safety rule. Redis holds hot, rebuildable state: rider positions,
 presence and tracking fan-out. Dispatch is a Postgres job queue drained by a scheduled
 worker inside the same app, never inside an HTTP request. Decisions are recorded in
-[docs/adr](adr/), and the background reading is in [RESEARCH.md](RESEARCH.md).
+[docs/adr](docs/adr/), and the background reading is in [RESEARCH.md](docs/RESEARCH.md).
 
 ## Components
 
@@ -58,7 +58,7 @@ flowchart LR
 | `dispatch` | `dispatch_jobs` queue, `DispatchWorker` (poll + offer-expiry sweep), `DispatchService` (one job, one transaction), `NearestRiderStrategy`, offers, and the accept transaction (`OfferService`). `OrderLifecycleListener` reacts to order events in the same transaction: READY enqueues a job; CANCELLED/DELIVERED cancel offers and release the rider slot. |
 | `rider` | Rider state shared by several modules: `RiderRepository` (capacity counter, online flag) and `RiderPresence` (Redis GEO, last-seen ZSET, location hash). Depends on no feature module. |
 | `location` | Ping ingestion, rolling speed, `OfflineSweeper` (60 s without a location ping → offline, atomic Lua sweep), rebuilds lost tracking projections from Postgres. |
-| `tracking` | SSE endpoint, the Redis pub/sub → SSE gateway, tracking projections in Redis (`TrackingState`), `EtaCalculator`. `OrderTrackingListener` pushes status events after commit. Streams close on DELIVERED/CANCELLED, timeout and shutdown; fan-out runs on fixed per-order stripes. |
+| `tracking` | SSE endpoint, the Redis pub/sub → SSE gateway, tracking projections in Redis (`TrackingState`), `EtaCalculator`. `OrderTrackingListener` pushes status events after commit. Streams close on DELIVERED/CANCELLED, timeout and shutdown; each client has its own bounded outbox and virtual-thread writer, and only location updates are ever dropped. |
 | `eval` | `POST /api/eval/actors` grader hook. The bean exists only when `EVAL_ENABLED=true`. |
 | `spike` | `/spike/db`, `/spike/redis`, `/spike/sse` deployment checks, profile `spike` only. |
 | `support` | AI support (`/api/support/ask`), delay classifier, see below. |
@@ -361,7 +361,9 @@ instance on one VM, which is what the brief needs.
   `RESTAURANT_SLOW` (paid but not accepted > 5 min, or preparing > 20 min),
   `NO_RIDER_AVAILABLE` (READY, no rider, dispatcher logged `NO_RIDER_AVAILABLE` or > 2 min),
   `HIGH_DEMAND` (same, while ≥ 20 READY orders wait system-wide), `RIDER_OFFLINE` (assigned
-  rider silent > 60 s). Admin view: `GET /api/support/delays`.
-- Rate limits (`RateLimitInterceptor`, Redis fixed window): 10/min per user on ask, 30/min per
-  IP on auth, 60/min per IP on eval, 3000/min per user elsewhere; webhook exempt.
+  rider silent > 60 s), `RIDER_DELAYED` (online rider, but not picked up 20 min after
+  assignment or not delivered 40 min after pickup). Admin view: `GET /api/support/delays`.
+- Rate limits (`RateLimitInterceptor`, Redis fixed window): 10/min per user on ask, 120/min per
+  IP on auth, 600/min per IP on eval (a grader suite creates actors per test from one IP),
+  3000/min per user elsewhere; webhook exempt. All are env-configurable (`.env.example`).
 

@@ -7,6 +7,6 @@ import jakarta.validation.constraints.NotNull;
 
 /** A validated WGS84 coordinate. */
 public record LatLng(
-        @NotNull @DecimalMin("-90") @DecimalMax("90") @JsonAlias({"latitude"}) Double lat,
+        @NotNull @DecimalMin("-85.05112878") @DecimalMax("85.05112878") @JsonAlias({"latitude"}) Double lat,
         @NotNull @DecimalMin("-180") @DecimalMax("180") @JsonAlias({"lon", "long", "longitude"}) Double lng) {
 }

@@ -7,6 +7,8 @@ import com.tomato.live.rider.RiderRepository;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -72,9 +74,31 @@ public class SurgeAwareStrategy implements RiderSelectionStrategy {
         Tuning t = TUNING.get(level.level());
         double tripB = Geo.haversineMeters(b.restaurantLat(), b.restaurantLng(), b.dropLat(), b.dropLng());
 
-        List<UUID> carryingOne = tier.candidates().stream().map(Candidate::riderId)
+        // A batch partner can be further away than the nearest free rider (the batch cost does not
+        // depend on where the rider is now), so also take every rider whose READY order's
+        // restaurant is within the batching gap of B's, wherever they are (round 2 review m5).
+        List<Candidate> pool = new ArrayList<>(tier.candidates());
+        Map<UUID, RiderRepository.Load> loads = new HashMap<>(tier.loads());
+        Set<UUID> wideOnly = new HashSet<>();
+        Set<UUID> inTier = pool.stream().map(Candidate::riderId).collect(Collectors.toSet());
+        List<UUID> nearbyPartners = orders.findReadyAssignedNear(b.restaurantLat(), b.restaurantLng(),
+                        t.maxRestaurantGapM() / 1000.0).stream()
+                .filter(a -> !a.id().equals(b.id()) && !inTier.contains(a.riderId()))
+                .map(OrderRow::riderId).distinct().toList();
+        NearestRiderStrategy.Tier extra = nearest.among(nearbyPartners, b.restaurantLat(), b.restaurantLng(),
+                alreadyTried);
+        for (Candidate c : extra.candidates()) {
+            RiderRepository.Load l = extra.loads().get(c.riderId());
+            if (l != null && l.activeOrders() == 1) {
+                pool.add(c);
+                loads.put(c.riderId(), l);
+                wideOnly.add(c.riderId());
+            }
+        }
+
+        List<UUID> carryingOne = pool.stream().map(Candidate::riderId)
                 .filter(id -> {
-                    RiderRepository.Load l = tier.loads().get(id);
+                    RiderRepository.Load l = loads.get(id);
                     return l != null && l.activeOrders() == 1;
                 }).toList();
         Map<UUID, OrderRow> partner = orders.findReadyAssignedTo(carryingOne).stream()
@@ -82,12 +106,12 @@ public class SurgeAwareStrategy implements RiderSelectionStrategy {
                 .collect(Collectors.toMap(OrderRow::riderId, a -> a, (x, y) -> x));
 
         List<Candidate> ranked = new ArrayList<>();
-        for (Candidate c : tier.candidates()) {
+        for (Candidate c : pool) {
             OrderRow a = partner.get(c.riderId());
             Double detour = a == null ? null : batchDetour(a, b, t, tripB);
             if (detour != null) {
                 ranked.add(new Candidate(c.riderId(), c.distanceMeters(), Kind.BATCH, a.id(), detour));
-            } else {
+            } else if (!wideOnly.contains(c.riderId())) { // beyond the tier, only as a batch
                 ranked.add(new Candidate(c.riderId(), c.distanceMeters(), Kind.SOLO, null,
                         (c.distanceMeters() + tripB) * t.soloPenalty()));
             }
