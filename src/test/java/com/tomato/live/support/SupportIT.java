@@ -33,11 +33,9 @@ class SupportIT extends IntegrationTest {
         var c = a.customers().get(0);
         String id = api.readyOrder(c, a.restaurants().get(0), 75);
         // dispatch records NO_RIDER_AVAILABLE within a poll or two
-        for (int i = 0; i < 30 && jdbc.queryForObject(
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
                 "SELECT count(*)::int FROM order_events WHERE order_id = ?::uuid AND type = 'NO_RIDER_AVAILABLE'",
-                Integer.class, id) == 0; i++) {
-            sleep(100);
-        }
+                Integer.class, id) > 0);
         var r = TestApi.expect(api.post("/api/support/ask", Map.of("order_id", id, "question", "Why is my food so late?"),
                 c.token()), 200).body();
 
@@ -83,13 +81,5 @@ class SupportIT extends IntegrationTest {
         assertThat(r.get("orders").isArray()).isTrue();
         assertThat(r.get("orders").valueStream().map(o -> o.get("reason").asString()))
                 .allMatch(s -> s.matches("NO_RIDER_AVAILABLE|RESTAURANT_SLOW|RIDER_OFFLINE|PAYMENT_PENDING|HIGH_DEMAND|NONE"));
-    }
-
-    private static void sleep(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

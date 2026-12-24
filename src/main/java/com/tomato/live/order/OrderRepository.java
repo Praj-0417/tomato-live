@@ -131,6 +131,16 @@ public class OrderRepository {
                 (Object) riderIds.toArray(new UUID[0]));
     }
 
+    /** READY orders already assigned (not picked up) whose restaurant is inside a lat/lng box: batch partners. */
+    public List<OrderRow> findReadyAssignedNear(double lat, double lng, double radiusKm) {
+        double dLat = radiusKm / 111.0;
+        double dLng = radiusKm / (111.0 * Math.max(0.1, Math.cos(Math.toRadians(lat))));
+        return jdbc.query(SELECT + """
+                 WHERE o.status = 'READY' AND o.rider_id IS NOT NULL
+                   AND r.lat BETWEEN ? AND ? AND r.lng BETWEEN ? AND ?
+                 LIMIT 50""", OrderRepository::map, lat - dLat, lat + dLat, lng - dLng, lng + dLng);
+    }
+
     /** READY orders still waiting for a rider whose restaurant is inside a lat/lng box (surge demand). */
     public int readyUnassignedNear(double lat, double lng, double radiusKm) {
         double dLat = radiusKm / 111.0;

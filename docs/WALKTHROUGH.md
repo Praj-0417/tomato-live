@@ -111,8 +111,9 @@ Per ping, in `location/LocationService.ping`:
   and the orders the rider carries (`SMEMBERS rider:{id}:orders`).
 - **One pipelined write** (`rider/RiderPresence.record`): `GEOADD riders:geo`,
   `ZADD riders:last_seen`, `HSET rider:{id}:loc`, `EXPIRE`.
-- **For each carried order**, an ETA plus a `PUBLISH track:order:{id}`. The SSE gateway hands
-  each message to a fixed per-order thread ("stripe"), so events stay in order (ADR 0008).
+- **For each carried order**, an ETA plus a `PUBLISH track:order:{id}`. The SSE gateway puts
+  each message on the outbox of every client watching that order; each client's own virtual
+  thread writes its outbox in order, so a slow phone only delays itself (ADR 0008).
 - **Postgres** only when a rider comes back after silence (`RiderRepository.markOnline`).
 
 **Numbers.** 5,000 riders ÷ 5 s = 1,000 pings/s, about 7–9k Redis commands/s. One Redis node

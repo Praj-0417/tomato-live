@@ -73,6 +73,8 @@ app:
     enabled: ${RATE_LIMIT_ENABLED:true}
     support-per-minute: ${SUPPORT_RATE_LIMIT_PER_MINUTE:10}
     global-per-minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE:3000}
+    auth-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:120}
+    eval-per-minute: ${EVAL_RATE_LIMIT_PER_MINUTE:600}
   retention:
     idempotency-keys: ${IDEMPOTENCY_KEY_RETENTION:7d}   # a retry after this creates a new order
     closed-jobs: 1d
@@ -80,7 +82,6 @@ app:
   tracking:
     city-speed-kmh: ${CITY_SPEED_KMH:20}
     stream-timeout: ${TRACKING_STREAM_TIMEOUT:30m}   # EventSource reconnects by itself
-    fanout-threads: ${TRACKING_FANOUT_THREADS:4}
 
 springdoc:
   swagger-ui:

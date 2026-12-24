@@ -42,4 +42,38 @@ class EtaCalculatorTest {
     void arrivedMeansZero() {
         assertThat(eta.compute(12.0, 77.0, true, 0, 0, 12.0, 77.0, 5.0).etaSeconds()).isZero();
     }
+
+    @Test
+    void singleLegRouteEqualsCompute() {
+        var id = java.util.UUID.randomUUID();
+        var route = eta.computeRoute(12.0, 77.0,
+                java.util.List.of(new EtaCalculator.Leg(id, false, 12.01, 77.0, 12.02, 77.0)), null);
+        assertThat(route.get(id)).isEqualTo(eta.compute(12.0, 77.0, false, 12.01, 77.0, 12.02, 77.0, null));
+    }
+
+    /** Round 2 review m4: the order dropped second must include the first drop. */
+    @Test
+    void batchedSecondDropIncludesTheFirst() {
+        var near = java.util.UUID.randomUUID();
+        var far = java.util.UUID.randomUUID();
+        // both picked up; drops 1.1 km and 2.2 km due north of the rider
+        var route = eta.computeRoute(12.0, 77.0, java.util.List.of(
+                new EtaCalculator.Leg(far, true, 0, 0, 12.02, 77.0),
+                new EtaCalculator.Leg(near, true, 0, 0, 12.01, 77.0)), null);
+        assertThat(route.get(near).remainingMeters()).isCloseTo(1445, within(5.0));
+        assertThat(route.get(far).remainingMeters()).isCloseTo(2890, within(10.0));
+        assertThat(route.get(far).etaSeconds()).isGreaterThan(route.get(near).etaSeconds());
+    }
+
+    @Test
+    void pickupAlwaysComesBeforeItsDrop() {
+        var a = java.util.UUID.randomUUID();
+        var b = java.util.UUID.randomUUID();
+        // A picked up (drop 1.1 km north); B not picked up yet, restaurant 1.1 km south, drop at the rider
+        var route = eta.computeRoute(12.0, 77.0, java.util.List.of(
+                new EtaCalculator.Leg(a, true, 0, 0, 12.01, 77.0),
+                new EtaCalculator.Leg(b, false, 11.99, 77.0, 12.0, 77.0)), null);
+        // B's ETA must cover at least rider -> its restaurant -> its drop (2.2 km raw)
+        assertThat(route.get(b).remainingMeters()).isGreaterThanOrEqualTo(2880);
+    }
 }

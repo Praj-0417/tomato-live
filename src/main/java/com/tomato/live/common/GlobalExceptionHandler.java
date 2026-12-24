@@ -31,7 +31,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ErrorResponse> api(ApiException e, jakarta.servlet.http.HttpServletRequest req) {
         int status = e.status().value();
-        if (status == 401 || status == 403) {
+        if (req.getRequestURI().startsWith("/api/payments/webhook")) {
+            // PaymentService already logs every webhook rejection once, with its event id
+        } else if (status == 401) {
+            log.info("{} {} {} -> {} {}", req.getMethod(), req.getRequestURI(), e.getMessage(), status, e.code());
+        } else if (status == 403) {
             log.warn("{} {} {} -> {} {}", req.getMethod(), req.getRequestURI(), e.getMessage(), status, e.code());
         } else if (log.isDebugEnabled()) {
             log.debug("{} {} -> {} {}", req.getMethod(), req.getRequestURI(), status, e.code());

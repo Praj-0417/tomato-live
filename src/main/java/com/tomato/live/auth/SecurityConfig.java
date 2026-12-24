@@ -93,7 +93,12 @@ public class SecurityConfig {
         if (res.isCommitted()) {
             return;
         }
-        log.warn("{} {} -> {} {}", req.getMethod(), req.getRequestURI(), status, code);
+        // 401s are mostly bots and expired tokens: INFO. A 403 (valid user, wrong role) is worth a WARN.
+        if (status == 401) {
+            log.info("{} {} -> {} {}", req.getMethod(), req.getRequestURI(), status, code);
+        } else {
+            log.warn("{} {} -> {} {}", req.getMethod(), req.getRequestURI(), status, code);
+        }
         res.setStatus(status);
         res.setContentType(MediaType.APPLICATION_JSON_VALUE);
         res.getWriter().write(mapper.writeValueAsString(ErrorResponse.of(code, message, Map.of())));

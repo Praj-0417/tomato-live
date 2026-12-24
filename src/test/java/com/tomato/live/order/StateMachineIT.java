@@ -87,18 +87,18 @@ class StateMachineIT extends IntegrationTest {
         TestApi.expect(api.status(id, "DELIVERED", rider), 200);
         assertThat(jdbc.queryForObject("SELECT active_orders FROM riders WHERE id = ?::uuid", Integer.class, rider.id()))
                 .isZero();
+
+        // the timeline tells the whole story, in order, and only to people allowed to see the order
+        var timeline = TestApi.expect(api.get("/api/orders/" + id + "/timeline", a.customers().get(0).token()), 200).body();
+        assertThat(timeline.get("status").asString()).isEqualTo("DELIVERED");
+        var statuses = timeline.get("events").valueStream().map(e -> e.path("to_status").asString(""))
+                .filter(st -> !st.isEmpty()).toList();
+        assertThat(statuses).containsSubsequence("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED");
+        var stranger = api.actors(0, 0, 1, 1, TestApi.randomPoint()).customers().get(0);
+        assertThat(api.get("/api/orders/" + id + "/timeline", stranger.token()).status()).isIn(403, 404);
     }
 
-    private String waitForOffer(TestApi.Actor rider, String orderId) throws InterruptedException {
-        for (int i = 0; i < 50; i++) {
-            Res r = api.get("/api/riders/" + rider.id() + "/offers", rider.token());
-            for (var o : r.body().get("offers")) {
-                if (o.get("order_id").asString().equals(orderId)) {
-                    return o.get("offer_id").asString();
-                }
-            }
-            Thread.sleep(100);
-        }
-        throw new AssertionError("no offer arrived");
+    private String waitForOffer(TestApi.Actor rider, String orderId) {
+        return api.awaitOffer(rider, orderId);
     }
 }

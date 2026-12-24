@@ -1,0 +1,115 @@
+package com.tomato.live.support;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.tomato.live.order.OrderStatus;
+import com.tomato.live.support.AnswerGuard.StructuredAnswer;
+import com.tomato.live.support.SupportDtos.ToolUse;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** Guards on model answers, in English, Hindi and Hinglish (round 2 review N1 cases included). */
+class AnswerGuardTest {
+
+    static final ToolUse UNKNOWN = new ToolUse("get_eta", Map.of(), Map.of("eta_available", false));
+    static final ToolUse TEN_MIN = new ToolUse("get_eta", Map.of(), Map.of("eta_available", true, "eta_seconds", 600));
+    static final ToolUse FORTY_MIN = new ToolUse("get_eta", Map.of(), Map.of("eta_available", true, "eta_seconds", 2400));
+    static final Set<OrderStatus> PLACED_ONLY = Set.of(OrderStatus.PLACED);
+
+    // ---------------------------------------------------------------- ETA
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "It will arrive in 5 minutes.", "About 5 mins away.", "आपका ऑर्डर 5 मिनट में पहुंच जाएगा।",
+            "Aapka order 5 min mein aa jayega", "It will be there in a few minutes.", "Arriving in five minutes.",
+            "Bas paanch minute aur.", "दस मिनट में आ जाएगा", "५ मिनट में", "kuch minute mein pahunch jayega",
+            "About half an hour.", "aadha ghanta lagega", "In an hour.", "2-3 मिनट"})
+    void anyTimeIsRejectedWhenTheEtaIsUnknown(String answer) {
+        assertThat(AnswerGuard.durationsAllowed(answer, List.of(UNKNOWN))).isFalse();
+        assertThat(AnswerGuard.durationsAllowed(answer, List.of())).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Your rider is on the way.", "Aapka rider aa raha hai.", "राइडर आ रहा है।",
+            "Order kab aayega? Abhi pata nahi."})
+    void noTimeIsAlwaysFine(String answer) {
+        assertThat(AnswerGuard.durationsAllowed(answer, List.of(UNKNOWN))).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"About 10 minutes away.", "Around 8-12 min.", "लगभग 10 मिनट में", "das minute mein",
+            "In a few minutes."})
+    void timeCloseToTheToolEtaIsAccepted(String answer) {
+        assertThat(AnswerGuard.durationsAllowed(answer, List.of(TEN_MIN))).isTrue();
+    }
+
+    @Test
+    void timeFarFromTheToolEtaIsRejected() {
+        assertThat(AnswerGuard.durationsAllowed("Arriving in 2 hours.", List.of(TEN_MIN))).isFalse();
+        assertThat(AnswerGuard.durationsAllowed("Arriving in 1 minute.", List.of(TEN_MIN))).isFalse();
+        assertThat(AnswerGuard.durationsAllowed("do ghante lagenge", List.of(TEN_MIN))).isFalse();
+        assertThat(AnswerGuard.durationsAllowed("In a few minutes.", List.of(FORTY_MIN))).isFalse();
+        assertThat(AnswerGuard.durationsAllowed("About half an hour.", List.of(FORTY_MIN))).isTrue();
+    }
+
+    // ---------------------------------------------------------------- delay
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Because of this pending payment, your order is delayed.", "Your order is running late.",
+            "आपके ऑर्डर में देरी हो रही है।", "Aapka order late ho raha hai", "Thodi der ho rahi hai.",
+            "ऑर्डर लेट है"})
+    void onScheduleOrderMustNotBeCalledLate(String answer) {
+        assertThat(AnswerGuard.delayAllowed(answer, false)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Your order is not delayed; it is waiting for payment.", "There is no delay.",
+            "It isn't late.", "Aapka order late nahi hai, payment ka wait ho raha hai.", "कोई देरी नहीं है।",
+            "Your order will arrive later today.", "Aapka order payment ka wait kar raha hai."})
+    void negatedOrNeutralWordingIsFine(String answer) {
+        assertThat(AnswerGuard.delayAllowed(answer, false)).isTrue();
+    }
+
+    @Test
+    void delayedOrderMayBeCalledLate() {
+        assertThat(AnswerGuard.delayAllowed("आपके ऑर्डर में देरी हो रही है।", true)).isTrue();
+    }
+
+    // ---------------------------------------------------------------- statuses
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Good news, your order was delivered!", "आपका ऑर्डर पहुंच गया है।",
+            "Aapka order deliver ho gaya hai.", "Order cancel ho gaya.", "आपका ऑर्डर रद्द हो गया है।",
+            "Rider order lekar nikal chuka hai.", "Your order is ready for pickup.", "Khana taiyar ho gaya hai."})
+    void statusTheOrderNeverHadIsRejected(String answer) {
+        assertThat(AnswerGuard.statusesAllowed(answer, PLACED_ONLY)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Your order has been placed.", "Aapka order abhi deliver nahi hua hai.",
+            "आपका ऑर्डर अभी तक डिलीवर नहीं हुआ है।", "It hasn't been picked up yet.",
+            "Payment hone ke baad restaurant ise taiyar karega.", "डिलीवर हो जाएगा"})
+    void currentStatusOrNegatedOthersAreFine(String answer) {
+        assertThat(AnswerGuard.statusesAllowed(answer, PLACED_ONLY)).isTrue();
+    }
+
+    // ---------------------------------------------------------------- structured fields
+
+    @Test
+    void structuredFieldsMustMatchTheFacts() {
+        var ok = new StructuredAnswer("x", OrderStatus.PLACED, null, false);
+        assertThat(AnswerGuard.fieldsAllowed(ok, PLACED_ONLY, List.of(UNKNOWN), false)).isTrue();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", OrderStatus.DELIVERED, null, false),
+                PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, 5.0, false),
+                PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, 10.0, false),
+                PLACED_ONLY, List.of(TEN_MIN), false)).isTrue();
+        assertThat(AnswerGuard.fieldsAllowed(new StructuredAnswer("x", null, null, true),
+                PLACED_ONLY, List.of(UNKNOWN), false)).isFalse();
+    }
+}
