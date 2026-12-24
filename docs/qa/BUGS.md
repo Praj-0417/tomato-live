@@ -13,7 +13,7 @@ The sections below describe `2faae46`. Status now:
 
 | Bug | Status |
 |---|---|
-| BUG-01 | Mostly fixed. All the original false answers are blocked. Two new ones still pass when the model also reports no status: "Your food reached your doorstep, enjoy your meal!" and "உங்கள் ஆர்டர் டெலிவரி செய்யப்பட்டது." (Tamil). Shown with the mock model only |
+| BUG-01 | Fixed for practical purposes in `be7e21f`, re-tested locally: the model must also report the real current status, or its answer is dropped. What is left is a model that contradicts itself: correct status field, false text in words the guard does not know ("Your food reached your doorstep", or Tamil). Shown with the mock model only, low risk |
 | BUG-02, 06, 07, 08, 10, 11, 12 | Fixed, re-tested locally. All but 06 and 12 also checked live |
 | BUG-03 | Open, waiting for the owner's decision |
 | BUG-04 | The build thread reports `ARCHITECTURE.md` fixed. Repository still private |

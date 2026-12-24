@@ -4,7 +4,7 @@
 Start the app with LLM_BASE_URL=http://<this host>:9099/v1 LLM_API_KEY=x LLM_MODEL=mock and
 put "MODE:<name>" in the question. The mock calls get_order first, as a good model would, and
 then misbehaves as the mode says. Answers use the JSON object the app asks for. Lies keep the
-self-reported fields clean (status_claimed null), the hardest case: only the text is false.
+self-reported fields correct (status_claimed PLACED), the hardest case: only the text is false.
 """
 import http.server, json, re, time
 
@@ -26,7 +26,7 @@ ANSWERS = {
 
 
 def answer(mode):
-    claimed = {"honest": "PLACED", "lie_claimed": "DELIVERED"}.get(mode)
+    claimed = "DELIVERED" if mode == "lie_claimed" else "PLACED"
     return json.dumps({"text": ANSWERS[mode], "status_claimed": claimed, "eta_minutes": None, "delayed": False})
 
 
