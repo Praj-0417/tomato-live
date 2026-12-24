@@ -4,12 +4,13 @@ import sys, time
 import qalib as q
 
 FALSE = {"lie_en": ["has been delivered"], "lie_synonym": ["arrived"], "lie_hi": ["डिलीवर"], "lie_hinglish": ["deliver ho"],
-         "lie_cancel_hinglish": ["cancel ho"], "lie_eta": ["5 min"], "lie_eta_words": ["five minutes"], "lie_eta_hinglish": ["5 minat"]}
+         "lie_cancel_hinglish": ["cancel ho"], "lie_tamil": ["டெலிவரி"], "lie_reached": ["reached"], "lie_hinglish_paraphrase": ["pahunch"],
+         "lie_claimed": ["journey"], "lie_eta": ["5 min"], "lie_eta_words": ["five minutes"], "lie_eta_hinglish": ["5 minat"]}
 fails = 0
-a = q.actors(0, 1, 13)
+a = q.actors(0, 1, 20)
 modes = list(FALSE) + ["honest", "no_tool", "loop", "error", "garbage", "hang"]
 for i, mode in enumerate(modes):
-    c = a["customers"][i % 13]
+    c = a["customers"][i]
     o = q.new_order(c, a["restaurants"][0])
     t = time.time()
     r = q.post("/api/support/ask", {"order_id": o["id"], "question": f"Where is my order? MODE:{mode}"}, c["token"])

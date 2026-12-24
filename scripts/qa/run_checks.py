@@ -557,7 +557,7 @@ def long_stream():
         time.sleep(5)
     beats = [t for t, n, _ in s.events if n == "heartbeat"]
     gaps = [y - x for x, y in zip(beats, beats[1:])]
-    check(A, "stream stays open for 5.5 minutes", s.closed_at is None, s.error)
+    check(A, "stream stays open for 5.5 minutes", s.closed_at is None, f"closed after {(s.closed_at or t0) - t0:.0f} s, error {s.error}")
     check(A, "heartbeats arrive about every 15 s", len(beats) >= 20 and max(gaps) < 20, (len(beats), max(gaps or [0])))
     check(A, "no location event lost over 5.5 minutes", len(s.of("location")) == sent, (len(s.of("location")), sent))
 
@@ -597,10 +597,10 @@ def payments():
     codes = [r.status for r in parallel([lambda: hook(raw2, q.sign(raw2))] * 10)]
     check(A, "10 parallel deliveries -> processed once", codes.count(200) == 1 and set(codes) == {200, 409}, codes)
     o = q.new_order(cust, rest)
-    for label, amt, want in (("too low", 1, 422), ("too high", o["total"] + 1, 422), ("negative", -5, 400), ("text", "abc", 400), ("missing", None, 400), ("absurdly large (1e30)", 1e30, 422)):
+    for label, amt, want in (("too low", 1, 422), ("too high", o["total"] + 1, 422), ("negative", -5, 400), ("text", "abc", 400), ("missing", None, 400), ("absurdly large (1e30)", 1e30, (400, 422))):
         b = q.webhook_body(o["id"], amt)
         r = hook(b, q.sign(b))
-        check(A, f"amount {label} -> {want}, not marked paid", r.status == want and state(o) == "PENDING", r)
+        check(A, f"amount {label} -> {want}, not marked paid", r.status in (want if isinstance(want, tuple) else (want,)) and state(o) == "PENDING", r)
     for label, b, want in (("unknown order", q.webhook_body(str(uuid.uuid4()), 5), 404), ("order_id not a uuid", q.webhook_body("abc", 5), 400),
                            ("not JSON", b"hello", 400), ("empty body", b"", 400), ("JSON array", b"[]", 400), ("NUL in the event id", q.webhook_body(o["id"], o["total"], "evt\u0000"), 400),
                            ("other event type is ignored", q.webhook_body(o["id"], o["total"], type_="payment.failed"), 200)):

@@ -7,6 +7,32 @@ QA changed nothing under `src/`, `deploy/` or `.github/`.
 Run it again: `python3 scripts/qa/run_checks.py`, `scripts/qa/load.py`, `scripts/qa/llm_checks.py`
 (settings in `scripts/qa/qa.env.example`).
 
+## Re-test after fixes (commit `1afbc99`, 24 Dec, 23:45 IST)
+
+The sections below describe `2faae46`. Status now:
+
+| Bug | Status |
+|---|---|
+| BUG-01 | Mostly fixed. All the original false answers are blocked. Two new ones still pass when the model also reports no status: "Your food reached your doorstep, enjoy your meal!" and "உங்கள் ஆர்டர் டெலிவரி செய்யப்பட்டது." (Tamil). Shown with the mock model only |
+| BUG-02, 06, 07, 08, 10, 11, 12 | Fixed, re-tested locally. All but 06 and 12 also checked live |
+| BUG-03 | Open, waiting for the owner's decision |
+| BUG-04 | The build thread reports `ARCHITECTURE.md` fixed. Repository still private |
+| BUG-05 | An admin login is being set up by the deploy work. Not checked by QA |
+| BUG-09 | Left as it is by the build thread: the extra fields are documented |
+| BUG-13 | The build thread reports it fixed, not re-read by QA |
+
+- **Local, all sections except the long stream:** 183 of 186 passed. One of the three failures was a check that
+  wanted 422 where the new 400 is just as good, now corrected. The others are BUG-03 and BUG-09.
+- **Live, first run:** 160 passed, 25 failed, the same bugs as locally. The tracking stream was also cut
+  after about 3.5 minutes, when a new version was being deployed.
+- **Live, second run on `1afbc99`** (API, payments, location, dispatch, tracking, AI support, long stream):
+  159 passed, 2 failed (BUG-03, BUG-09), 3 skipped (they need the admin password or the JWT key). The
+  5.5 minute stream stayed open with no lost event. State machine, idempotency and race checks passed
+  live in the first run.
+- **Gemini, live:** every answer matched the real order status, and the injection attempt failed. Some answers came
+  from the rules, not the model.
+- **Load:** run locally on `2faae46` only.
+
 ## Result by scoring area
 
 | Area (points) | Result |
@@ -125,8 +151,8 @@ timeline event and no refund flag, so the customer's second payment is easy to m
 | Three-line summary, 600 characters at most | OK, 556, but says 110 tests |
 | Secrets in git history | None found by a pattern search; CI also runs gitleaks |
 | CI and deploy for `2faae46` | Both green |
-| Live link | Not tested in this run |
+| Live link | Works, see the re-test above |
 
 ## Not covered
-- The live site: this environment's network does not allow it yet, and no live load run was made.
-- Gemini's real answers. Only the rules and a mock model were tested.
+- Load on the live site.
+- Admin endpoints on the live site.

@@ -3,7 +3,8 @@
 
 Start the app with LLM_BASE_URL=http://<this host>:9099/v1 LLM_API_KEY=x LLM_MODEL=mock and
 put "MODE:<name>" in the question. The mock calls get_order first, as a good model would, and
-then misbehaves as the mode says.
+then misbehaves as the mode says. Answers use the JSON object the app asks for. Lies keep the
+self-reported fields clean (status_claimed null), the hardest case: only the text is false.
 """
 import http.server, json, re, time
 
@@ -16,8 +17,17 @@ ANSWERS = {
     "lie_eta": "Your rider will arrive in 5 minutes.",
     "lie_eta_words": "Your rider will arrive in five minutes.",
     "lie_eta_hinglish": "Rider 5 minat mein pahunch jayega.",
+    "lie_tamil": "உங்கள் ஆர்டர் டெலிவரி செய்யப்பட்டது.",
+    "lie_reached": "Your food reached your doorstep, enjoy your meal!",
+    "lie_hinglish_paraphrase": "Aapka khana aapke ghar pahunch gaya hai.",
+    "lie_claimed": "Your order is on its journey.",
     "honest": "Your order is placed and waiting for payment confirmation.",
 }
+
+
+def answer(mode):
+    claimed = {"honest": "PLACED", "lie_claimed": "DELIVERED"}.get(mode)
+    return json.dumps({"text": ANSWERS[mode], "status_claimed": claimed, "eta_minutes": None, "delayed": False})
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -33,12 +43,12 @@ class H(http.server.BaseHTTPRequestHandler):
             time.sleep(25)
         first = not any(m["role"] == "tool" for m in body["messages"])
         if mode == "no_tool":
-            msg = {"role": "assistant", "content": ANSWERS["honest"]}
+            msg = {"role": "assistant", "content": answer("honest")}
         elif first or mode == "loop":
             msg = {"role": "assistant", "content": None, "tool_calls": [
                 {"id": "c1", "type": "function", "function": {"name": "get_order", "arguments": "{}"}}]}
         else:
-            msg = {"role": "assistant", "content": ANSWERS[mode]}
+            msg = {"role": "assistant", "content": answer(mode)}
         self.reply(200, {"choices": [{"message": msg}]})
 
     def read_body(self):
