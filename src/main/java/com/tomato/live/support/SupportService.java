@@ -178,8 +178,10 @@ public class SupportService {
                 first. Never state an order status, rider position or ETA that a tool did not return; if a tool says
                 something is unknown, say it is unknown. For "why is it late" questions, use this ops classification
                 of the delay, which comes from the same data: reason=%s, delayed=%s, explanation="%s".
-                If delayed=false the order is NOT late: say it is on schedule and what happens next (for example,
-                that it is waiting for payment), and never call it delayed or late, even if the customer does.
+                If the order is DELIVERED or CANCELLED, say so plainly and do not talk about delays.
+                Otherwise, if delayed=false, say that no delay has been detected and what happens next (for
+                example, that it is waiting for payment); do not promise it is on schedule, and never call it
+                delayed or late, even if the customer does.
                 Reply in the customer's language and style (for example Hindi, or Hinglish in Latin script).
                 Do not mention internal ids or tools in the text.
                 When you have the facts, reply with ONLY this JSON object and nothing else:

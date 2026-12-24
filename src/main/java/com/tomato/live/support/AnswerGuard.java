@@ -203,10 +203,15 @@ final class AnswerGuard {
 
     // ------------------------------------------------------------------ helpers
 
+    /**
+     * Negation must sit right next to the word: at most one word between ("not delayed",
+     * "isn't running late", "hasn't been picked up"). A "not" elsewhere in the sentence
+     * ("payment is not done so it is delayed") does not excuse the claim.
+     */
     private static final Pattern NEG_BEFORE = Pattern.compile(
-            ".*(\\b(not|never|no|yet to be|before)\\b|n't).*");
+            "(?s).*(?:\\b(?:not|never|no)|n't|\\byet to be)\\s+(?:[\\p{L}\\p{M}']+\\s+)?$");
     private static final Pattern NEG_AFTER = Pattern.compile(
-            "^.{0,12}(nahi|nahin|nhi|नहीं|नही|not)(?![\\p{L}\\p{M}]).*");
+            "^\\s*(?:[\\p{L}\\p{M}]+\\s+)?(?:nahi|nahin|nhi|नहीं|नही)(?![\\p{L}\\p{M}]).*", Pattern.DOTALL);
 
     /**
      * True if {@code word} appears as a whole word (or phrase) and is not negated: English
@@ -216,8 +221,8 @@ final class AnswerGuard {
         Pattern p = Pattern.compile("(?<![\\p{L}\\p{M}])" + Pattern.quote(word) + "(?![\\p{L}\\p{M}])");
         Matcher m = p.matcher(text);
         while (m.find()) {
-            String before = text.substring(Math.max(0, m.start() - 25), m.start());
-            String after = text.substring(m.end(), Math.min(text.length(), m.end() + 20));
+            String before = text.substring(Math.max(0, m.start() - 40), m.start());
+            String after = text.substring(m.end(), Math.min(text.length(), m.end() + 25));
             if (!NEG_BEFORE.matcher(before).matches() && !NEG_AFTER.matcher(after).matches()) {
                 return true;
             }

@@ -163,4 +163,35 @@ class AnswerGuardTest {
         assertThat(AnswerGuard.durationsAllowed(honest, List.of(UNKNOWN))).isTrue();
         assertThat(AnswerGuard.delayAllowed(honest, false)).isTrue();
     }
+
+    // ---------------------------------------------------------------- PRANAV's review of 2faae46, one test each
+
+    @Test
+    void review1HinglishLateForOnScheduleOrder() {
+        assertThat(AnswerGuard.delayAllowed("Aapka order late ho gaya hai", false)).isFalse();
+    }
+
+    @Test
+    void review3ShortLatePhrasing() {
+        assertThat(AnswerGuard.delayAllowed("It's late, sorry", false)).isFalse();
+    }
+
+    @Test
+    void review3RunningABitLate() {
+        assertThat(AnswerGuard.delayAllowed("Your order is running a bit late.", false)).isFalse();
+    }
+
+    @Test
+    void review4UnrelatedNotDoesNotExcuseTheClaim() {
+        assertThat(AnswerGuard.delayAllowed("Payment is not done so it is delayed", false)).isFalse();
+        assertThat(AnswerGuard.statusesAllowed("Payment is not needed, your order was delivered", PLACED_ONLY))
+                .isFalse();
+    }
+
+    @Test
+    void review5ContractedDenialIsAccepted() {
+        assertThat(AnswerGuard.delayAllowed("Your order isn't delayed", false)).isTrue();
+        assertThat(AnswerGuard.delayAllowed("Your order is not running late.", false)).isTrue();
+        assertThat(AnswerGuard.statusesAllowed("It hasn't been delivered yet.", PLACED_ONLY)).isTrue();
+    }
 }

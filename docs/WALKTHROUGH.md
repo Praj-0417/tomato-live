@@ -164,7 +164,7 @@ never overbook a rider. Evidence: `BatchingAndSurgeIT`, offers stored with `kind
 
 ## 6. Evidence
 
-- `./mvnw verify`: 208 tests (134 unit, 74 integration), 90% instruction coverage (JaCoCo).
+- `./mvnw verify`: 213 tests (139 unit, 74 integration), 90% instruction coverage (JaCoCo).
 - Simulator, local stress run (100 riders, 300 orders in 2 minutes, 5% of offers ignored on
   purpose): 300/300 assigned and delivered, 0 double assignments, 0 capacity breaches, READY →
   assigned p50 ≈ 0.5 s; ignored offers moved on after the 30 s window. Batching and surge on.
