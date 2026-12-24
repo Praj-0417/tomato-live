@@ -7,6 +7,9 @@ name: Deploy
 #
 # Repository variables (identifiers, not secrets): AZURE_CLIENT_ID, AZURE_TENANT_ID,
 # AZURE_SUBSCRIPTION_ID. Until AZURE_CLIENT_ID is set the job is skipped.
+#
+# To freeze the live site, set the repository variable AUTO_DEPLOY to "off": pushes to main then
+# stop deploying and only "Run workflow" on the Actions page does.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -29,7 +32,7 @@ jobs:
     if: >-
       ${{ vars.AZURE_CLIENT_ID != '' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+      (vars.AUTO_DEPLOY != 'off' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
