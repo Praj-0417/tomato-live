@@ -75,7 +75,10 @@ public class SupportService {
         String intent = intent(req.question());
         DelayClassifier.Classification delay = classify(order, orders.events(orderId));
 
-        if (llm.enabled()) {
+        if (llm.enabled() && AnswerGuard.looksLikeInjection(req.question())) {
+            log.info("Support question for order {} names the model's output fields; using deterministic answer",
+                    orderId);
+        } else if (llm.enabled()) {
             try {
                 AskResponse r = askLlm(me, order, req.question(), intent, delay);
                 if (r != null) {

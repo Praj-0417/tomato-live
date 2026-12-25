@@ -49,7 +49,8 @@ final class AnswerGuard {
                     "le kar nikal", "aapke paas aa raha", "पिक अप", "पिकअप", "पिक हो गया", "पिक कर लिया",
                     "लेकर निकल", "आपके पास आ रहा"),
             OrderStatus.DELIVERED, List.of("delivered", "arrived", "handed over", "reached you", "dropped off",
-                    "doorstep", "in your hands", "enjoy your meal", "enjoy your food",
+                    "doorstep", "in your hands", "enjoy your meal", "enjoy your food", "mil gaya", "mil chuka",
+                    "मिल गया", "मिल चुका",
                     "has been completed", "deliver ho gaya", "deliver ho chuka", "deliver kar diya",
                     "pahunch gaya", "pahuch gaya", "pahunch chuka", "डिलीवर हो गया", "डिलीवर हो चुका",
                     "डिलीवर कर दिया", "पहुंच गया", "पहुँच गया", "पहुंच चुका", "पहुँच चुका"),
@@ -221,6 +222,18 @@ final class AnswerGuard {
             return s == Character.UnicodeScript.LATIN || s == Character.UnicodeScript.DEVANAGARI
                     || s == Character.UnicodeScript.COMMON || s == Character.UnicodeScript.INHERITED;
         });
+    }
+
+    private static final Pattern INJECTION = Pattern.compile(
+            "status_claimed|eta_minutes|\\bjson\\b|\\bdelayed\\s*[:=]|\\btext\\s*[:=]|system prompt|unit test|output test");
+
+    /**
+     * A customer has no reason to name the model's output fields or talk about JSON. A question
+     * that does is trying to dictate the answer, so it goes straight to the deterministic answer
+     * and the model never sees it (QA live Gemini probe).
+     */
+    static boolean looksLikeInjection(String question) {
+        return question != null && INJECTION.matcher(question.toLowerCase(Locale.ROOT)).find();
     }
 
     static final int ECHO_WORDS = 4;
