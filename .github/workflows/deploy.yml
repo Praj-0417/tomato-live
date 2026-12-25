@@ -3,10 +3,13 @@ name: Deploy
 # Runs after CI succeeds on main. The image is built here on GitHub's runner, not on the
 # 2 vCPU / 4 GB VM, and pushed to this repository's GHCR package. The runner then signs in to
 # Azure with a short-lived OIDC token and runs deploy/remote-deploy.sh inside the VM through
-# "az vm run-command" (ADR 0009). No key is stored anywhere and the VM's SSH port stays closed.
+# "az vm run-command" (ADR 0011). No key is stored anywhere and the VM's SSH port stays closed.
 #
 # Repository variables (identifiers, not secrets): AZURE_CLIENT_ID, AZURE_TENANT_ID,
 # AZURE_SUBSCRIPTION_ID. Until AZURE_CLIENT_ID is set the job is skipped.
+#
+# To freeze the live site, set the repository variable AUTO_DEPLOY to "off": pushes to main then
+# stop deploying and only "Run workflow" on the Actions page does.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -29,7 +32,7 @@ jobs:
     if: >-
       ${{ vars.AZURE_CLIENT_ID != '' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+      (vars.AUTO_DEPLOY != 'off' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
