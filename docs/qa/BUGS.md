@@ -31,6 +31,12 @@ The sections below describe `2faae46`. Status now:
   live in the first run.
 - **Gemini, live:** every answer matched the real order status, and the injection attempt failed. Some answers came
   from the rules, not the model.
+- **Load, live, 25 Dec on `6e33803`** (one run, 08:43 UTC, 100 riders, 300 orders in 2 minutes): PASS. 300 of 300 delivered,
+  every order assigned exactly once, no rider above 2 orders at a time (worked out from the order timelines), no 5xx and no
+  failed request. Of three parallel accepts, one always won and two got 409. READY to accepted: p50 1.16 s, p95 2.15 s.
+  Ten orders took 30 s or more (longest 61 s). The four longest were read event by event: each waited for an unanswered
+  30 s offer to expire (the test riders ignore 5% on purpose) and was then offered to another rider. Ping latency p50
+  233 ms, p99 695 ms, network included. The live database was not checked in SQL.
 - **Load:** run locally on `2faae46` and again on `864e6b3`: 300 of 300 delivered both times, no double assignment, nobody over capacity.
 
 ### Real Gemini, live site, 25 Dec (`scripts/qa/gemini_probe.py`)
@@ -176,5 +182,4 @@ timeline event and no refund flag, so the customer's second payment is easy to m
 | Live link | Works, see the re-test above |
 
 ## Not covered
-- Load on the live site.
-- Admin endpoints on the live site.
+- Admin endpoints on the live site (by these scripts).

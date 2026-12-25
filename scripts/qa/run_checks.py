@@ -82,7 +82,7 @@ def api():
     t = c1["token"]
     head, pl, sig = t.split(".")
     bad = {"missing token": None, "garbage token": "abc.def.ghi", "tampered signature": f"{head}.{pl}.{sig[:-4]}AAAA",
-           "alg=none token": "eyJhbGciOiJub25lIn0." + pl + ".", "token signed with another key": q.jwt(q.jwt_claims(t), "x" * 40)}
+           "alg=none token": q.base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode() + f".{pl}.", "token signed with another key": q.jwt(q.jwt_claims(t), "x" * 40)}
     if os.environ.get("JWT_SECRET"):
         good = q.jwt(q.jwt_claims(t), os.environ["JWT_SECRET"])
         check(A, "(control) token minted with the real key works", q.get(P, good).status == 200)
