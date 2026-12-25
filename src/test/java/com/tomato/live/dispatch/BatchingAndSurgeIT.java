@@ -163,10 +163,17 @@ class BatchingAndSurgeIT extends IntegrationTest {
         return id;
     }
 
+    /** The offer as stored: the rider API shows only the brief's offer_id and order_id. */
     private JsonNode offerFor(Actor rider, String offerId) {
         for (JsonNode o : api.get("/api/riders/" + rider.id() + "/offers", rider.token()).body().get("offers")) {
             if (offerId.equals(o.get("offer_id").asString())) {
-                return o;
+                assertThat(o.propertyNames()).containsExactlyInAnyOrder("offer_id", "order_id");
+                var row = jdbc.queryForMap("SELECT kind, batched_with::text AS batched_with FROM offers WHERE id = ?::uuid",
+                        offerId);
+                Map<String, Object> m = new java.util.HashMap<>();
+                m.put("kind", row.get("kind"));
+                m.put("batched_with", row.get("batched_with"));
+                return TestApi.JSON.valueToTree(m);
             }
         }
         throw new AssertionError("offer " + offerId + " not listed");

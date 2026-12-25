@@ -115,9 +115,11 @@ curl -s "$B/api/support/delays?all=true" -H "Authorization: Bearer $ADMIN"
 curl -s "$B/api/ops/surge?lat=12.9716&lng=77.5946" -H "Authorization: Bearer $ADMIN"   # bonus: surge level
 ```
 
-Offers in `GET /api/riders/{id}/offers` also carry `kind` (`SOLO`, or `BATCH` when the order would
-ride along with one the rider already has; batching only happens when waiting orders are at least
-as many as free riders nearby, otherwise the nearest available rider always gets the offer), `batched_with` and `expires_at`.
+`GET /api/riders/{id}/offers` returns exactly the brief's shape, `{"offers": [{"offer_id", "order_id"}]}`.
+Whether an offer is a batch (`kind` `SOLO`/`BATCH`, `batched_with`) and the surge level are stored
+on the offer and shown in the order's `OFFER_CREATED` timeline event. Batching only happens when
+waiting orders are at least as many as free riders nearby; otherwise the nearest available rider
+always gets the offer.
 
 ### Tracking events (SSE)
 
@@ -179,7 +181,7 @@ invariants in SQL. Last local stress run (prod compose stack, batching and surge
 ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and delivered,
 **0 double assignments, 0 capacity breaches**, READY → assigned p50 ≈ 0.5 s.
 
-`./mvnw verify`: 215 tests (140 unit, 75 integration), 90% instruction coverage
+`./mvnw verify`: 219 tests (144 unit, 75 integration), 90% instruction coverage
 (report in `target/site/jacoco-merged`).
 
 ## Feature status
