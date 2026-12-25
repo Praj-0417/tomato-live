@@ -391,7 +391,11 @@ def dispatch_busy_batching():
     q.ping(carrier, *q.north(place, 500))
     q.ping(idle, *q.north(place, 150))
     of = q.wait_offer(carrier, timeout=25)
-    check(A, "when busy, a rider already on the route is offered a batch", of is not None and of["order_id"] in waiting and of.get("kind") == "BATCH" and of.get("batched_with") == first["id"], of)
+    made = {}
+    if of:  # the offer itself only carries the brief's two fields; the reason is on the timeline
+        events = q.get(f"/api/orders/{of['order_id']}/timeline", cust["token"]).json["events"]
+        made = next((e["data"] for e in events if e["type"] == "OFFER_CREATED" and e["data"]["offer_id"] == of["offer_id"]), {})
+    check(A, "when busy, a rider already on the route is offered a batch", of is not None and of["order_id"] in waiting and made.get("kind") == "BATCH" and made.get("batched_with") == first["id"], (of, made))
 
 
 def dispatch_expiry_race():
