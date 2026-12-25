@@ -139,8 +139,9 @@ dispatch workers by zone.
 `dispatch/SurgeAwareStrategy` reorders the nearest riders by **extra metres driven** to serve
 the new order: an idle rider costs rider → restaurant → drop; a rider already heading to a
 nearby restaurant with one order costs only the detour of doing both (BATCH). `SurgeMonitor`
-compares waiting READY orders with free riders within 3 km; under BUSY/SURGE batching is
-allowed further apart and idle riders get a cost penalty, so a scarce idle rider is kept for
+compares waiting READY orders with free riders within 3 km. At NORMAL there is no batching:
+the nearest available rider wins, as the brief says (the owner's call, ADR 0009). Batching only
+runs under BUSY/SURGE, where it is allowed further apart and idle riders get a cost penalty, so a scarce idle rider is kept for
 orders nobody else can take. The worker's locks and SQL guards are unchanged, so batching can
 never overbook a rider. Evidence: `BatchingAndSurgeIT`, offers stored with `kind`/`surge`,
 `GET /api/ops/surge`.
@@ -164,7 +165,7 @@ never overbook a rider. Evidence: `BatchingAndSurgeIT`, offers stored with `kind
 
 ## 6. Evidence
 
-- `./mvnw verify`: 214 tests (140 unit, 74 integration), 90% instruction coverage (JaCoCo).
+- `./mvnw verify`: 215 tests (140 unit, 75 integration), 90% instruction coverage (JaCoCo).
 - Simulator, local stress run (100 riders, 300 orders in 2 minutes, 5% of offers ignored on
   purpose): 300/300 assigned and delivered, 0 double assignments, 0 capacity breaches, READY →
   assigned p50 ≈ 0.5 s; ignored offers moved on after the 30 s window. Batching and surge on.

@@ -30,11 +30,12 @@ import org.springframework.stereotype.Component;
  * order (two orders per route) whose restaurant is close to rB and whose detour is a small
  * share of B's own trip.
  *
- * <p><b>Surge.</b> The local level from {@link SurgeMonitor} loosens or tightens batching and
- * protects idle riders when they are scarce:
+ * <p><b>Surge.</b> The local level from {@link SurgeMonitor} decides whether batching runs at
+ * all. At NORMAL (fewer waiting orders than free riders) there is no batching: candidates are
+ * offered strictly nearest first, as the brief's M4 says. Batching only starts when it is BUSY:
  * <pre>
  *   level    max restaurant gap   max detour / B trip   idle rider cost ×
- *   NORMAL         300 m                 25 %                 1.0
+ *   NORMAL     (no batching: nearest available rider first)
  *   BUSY           800 m                 50 %                 1.2
  *   SURGE         1500 m                 80 %                 1.5
  * </pre>
@@ -50,7 +51,6 @@ public class SurgeAwareStrategy implements RiderSelectionStrategy {
     }
 
     static final Map<SurgeMonitor.Level, Tuning> TUNING = Map.of(
-            SurgeMonitor.Level.NORMAL, new Tuning(300, 0.25, 1.0),
             SurgeMonitor.Level.BUSY, new Tuning(800, 0.5, 1.2),
             SurgeMonitor.Level.SURGE, new Tuning(1500, 0.8, 1.5));
 
@@ -70,6 +70,15 @@ public class SurgeAwareStrategy implements RiderSelectionStrategy {
         NearestRiderStrategy.Tier tier = nearest.search(b.restaurantLat(), b.restaurantLng(), alreadyTried);
         if (tier.candidates().isEmpty()) {
             return new Ranking(List.of(), level);
+        }
+        if (level.level() == SurgeMonitor.Level.NORMAL) {
+            // Quiet times: the brief's rule, nearest available rider first, no batching
+            // (owner's decision on QA BUG-03, ADR 0009).
+            List<Candidate> nearestFirst = tier.candidates().stream()
+                    .sorted(Comparator.comparingDouble(Candidate::distanceMeters))
+                    .map(c -> new Candidate(c.riderId(), c.distanceMeters(), Kind.SOLO, null, c.distanceMeters()))
+                    .toList();
+            return new Ranking(nearestFirst, level);
         }
         Tuning t = TUNING.get(level.level());
         double tripB = Geo.haversineMeters(b.restaurantLat(), b.restaurantLng(), b.dropLat(), b.dropLng());

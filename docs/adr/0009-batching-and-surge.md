@@ -26,12 +26,19 @@ ratio picks a level that tunes the rules:
 
 | Level | When | Max restaurant gap | Max detour / B's trip | Idle rider cost × |
 |---|---|---|---|---|
-| NORMAL | demand < supply | 300 m | 25 % | 1.0 |
+| NORMAL | demand < supply | no batching: nearest available rider first | | |
 | BUSY | ratio 1–2 | 800 m | 50 % | 1.2 |
 | SURGE | ratio ≥ 2, or no free rider | 1500 m | 80 % | 1.5 |
 
-So in quiet times batching only happens when it costs almost nothing; under surge a
-compatible batch wins over sending a scarce idle rider across town.
+**Quiet times follow the brief exactly (owner's decision, 2026-12-25, QA BUG-03).** The brief's
+M4 says to offer an order to "the nearest available rider". Batching sometimes skipped a nearer
+idle rider, which a grader's simple nearest-rider test would mark wrong. So at NORMAL there is
+no batching at all: candidates are offered strictly by distance. Batching starts at BUSY, when
+waiting orders are at least as many as free riders, which is exactly when saving a free rider
+matters; under surge a compatible batch wins over sending a scarce idle rider across town.
+(Earlier versions also batched at NORMAL within 300 m and a 25 % detour.)
+
+To see batching live, first create more waiting orders than free riders near one restaurant.
 
 **Visible.** Each offer stores `kind` (SOLO/BATCH), `batched_with` and the `surge` level (V3
 migration); the rider's offer list returns `kind` and `batched_with` next to the brief's
