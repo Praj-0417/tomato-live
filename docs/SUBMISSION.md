@@ -5,7 +5,7 @@ Three lines, 555 characters including line breaks (limit 600).
 ```text
 Tomato Live: Java 21 + Spring Boot delivery backend with idempotent orders, a strict state machine, HMAC payment webhooks, Redis GEO rider pings, async SKIP LOCKED dispatch (30 s offers), SSE tracking with live ETA and tool-grounded AI support.
 No double assignment: accept is one transaction of 3 conditional UPDATEs plus unique indexes, proven by 50-way race tests and a simulator (100 riders, 300 orders, 0 doubles) that also runs in CI.
-Bonus: 2-order batching, surge-aware assignment, rate limiting. 214 tests, 90% coverage, Compose + Caddy on Azure.
+Bonus: 2-order batching, surge-aware assignment, rate limiting. 215 tests, 90% coverage, Compose + Caddy on Azure.
 ```
 
 - Repository: https://github.com/Praj-0417/tomato-live (make it public before submitting)
