@@ -41,8 +41,8 @@ matters; under surge a compatible batch wins over sending a scarce idle rider ac
 To see batching live, first create more waiting orders than free riders near one restaurant.
 
 **Visible.** Each offer stores `kind` (SOLO/BATCH), `batched_with` and the `surge` level (V3
-migration); the rider's offer list returns `kind` and `batched_with` next to the brief's
-`offer_id`/`order_id`; the `OFFER_CREATED` timeline event carries kind, surge and ratio; admins
+migration); the rider's offer list keeps exactly the brief's `offer_id`/`order_id` (owner's decision,
+QA BUG-09); the `OFFER_CREATED` timeline event carries kind, surge and ratio; admins
 can query `GET /api/ops/surge?lat=&lng=`.
 
 ## Consequences

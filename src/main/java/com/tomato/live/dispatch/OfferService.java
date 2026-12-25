@@ -9,7 +9,6 @@ import com.tomato.live.common.Json;
 import com.tomato.live.order.OrderRepository;
 import com.tomato.live.order.OrderRow;
 import com.tomato.live.tracking.TrackingState;
-import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,12 +62,17 @@ public class OfferService {
     }
 
     /** {@code offer_id} and {@code order_id} as the brief names them; the rest is extra context. */
-    public record OfferSummary(UUID offerId, UUID orderId, String kind, UUID batchedWith, OffsetDateTime expiresAt) {
+    /**
+     * Exactly the brief's test-hook shape, {@code {"offer_id", "order_id"}}: the brief says to keep
+     * its hooks exactly, so the batch kind and expiry stay in the database and the order timeline
+     * (owner's decision, QA BUG-09).
+     */
+    public record OfferSummary(UUID offerId, UUID orderId) {
     }
 
     public List<OfferSummary> pending(CurrentUser me, UUID riderId) {
         assertSelfOrAdmin(me, riderId);
-        return offers.pendingForRider(riderId).stream().map(p -> new OfferSummary(p.offerId(), p.orderId(), p.kind(), p.batchedWith(), p.expiresAt())).toList();
+        return offers.pendingForRider(riderId).stream().map(p -> new OfferSummary(p.offerId(), p.orderId())).toList();
     }
 
     public Map<String, Object> accept(CurrentUser me, UUID riderId, UUID offerId) {
