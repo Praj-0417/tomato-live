@@ -373,6 +373,27 @@ def dispatch_nearest():
         ex.shutdown(wait=True)
 
 
+def dispatch_busy_batching():
+    """Bonus: with more waiting orders than free riders, a rider on the same route gets a BATCH offer."""
+    A = "Dispatch"
+    place = q.random_place()
+    rest = q.restaurant_at(*place)
+    a = q.actors(2, 0, 1, near=place)
+    (carrier, idle), cust = a["riders"], a["customers"][0]
+    drop, far = q.north(place, -2000), q.north(place, 30_000)
+    q.ping(idle, *far)
+    q.ping(carrier, *q.north(place, 500))
+    first = q.ready_order(cust, rest, drop=drop)
+    q.accept(carrier, q.wait_offer(carrier, first["id"])["offer_id"])
+    q.ping(carrier, *far)
+    waiting = {q.ready_order(cust, rest, drop=drop)["id"] for _ in range(3)}  # nobody is near: they queue up
+    time.sleep(1)
+    q.ping(carrier, *q.north(place, 500))
+    q.ping(idle, *q.north(place, 150))
+    of = q.wait_offer(carrier, timeout=25)
+    check(A, "when busy, a rider already on the route is offered a batch", of is not None and of["order_id"] in waiting and of.get("kind") == "BATCH" and of.get("batched_with") == first["id"], of)
+
+
 def dispatch_expiry_race():
     """First rider hammers accept across the 30 s deadline while the second accepts as soon as it can."""
     A = "Dispatch"
@@ -684,7 +705,7 @@ def support():
 
 
 SECTIONS = {"api": api, "states": states, "idempotency": idempotency, "location": location, "dispatch": dispatch_nearest,
-            "deadline": dispatch_expiry_race, "capacity": dispatch_capacity, "tracking": tracking, "payments": payments,
+            "batching": dispatch_busy_batching, "deadline": dispatch_expiry_race, "capacity": dispatch_capacity, "tracking": tracking, "payments": payments,
             "support": support, "long": long_stream}
 
 
