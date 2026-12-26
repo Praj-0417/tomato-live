@@ -37,6 +37,15 @@ public abstract class IntegrationTest {
         r.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }
 
+    /** Freezes Redis (SIGSTOP via docker pause): connections stay open but nothing answers. */
+    protected static void pauseRedis() {
+        REDIS.getDockerClient().pauseContainerCmd(REDIS.getContainerId()).exec();
+    }
+
+    protected static void unpauseRedis() {
+        REDIS.getDockerClient().unpauseContainerCmd(REDIS.getContainerId()).exec();
+    }
+
     @LocalServerPort
     protected int port;
 

@@ -17,6 +17,11 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+      # Without these, a hung Redis blocks each command for Lettuce's 60 s default, so pings,
+      # accepts and order calls stall even though Postgres alone decides them. Redis answers in
+      # well under a millisecond, so 1 s only trips when it is really unreachable.
+      timeout: ${REDIS_TIMEOUT:1s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:1s}
   flyway:
     enabled: true
   mvc:
