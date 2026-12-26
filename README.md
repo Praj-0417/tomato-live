@@ -181,7 +181,7 @@ invariants in SQL. Last local stress run (prod compose stack, batching and surge
 ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and delivered,
 **0 double assignments, 0 capacity breaches**, READY → assigned p50 ≈ 0.5 s.
 
-`./mvnw verify`: 223 tests (146 unit, 77 integration), 90% instruction coverage
+`./mvnw verify`: 226 tests (148 unit, 78 integration), 90% instruction coverage
 (report in `target/site/jacoco-merged`).
 
 ## Feature status

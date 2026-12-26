@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Consumer side of the dispatch queue. Runs on a scheduler thread, never inside an
@@ -52,7 +53,8 @@ public class DispatchWorker {
             } catch (RuntimeException e) {
                 log.warn("Dispatch job {} for order {} failed", job.id(), job.orderId(), e);
                 try {
-                    jobs.rescheduleInSeconds(job.id(), props.retryDelaySeconds(), truncate(e.toString()));
+                    double delay = props.backoffSeconds(job.attempts(), ThreadLocalRandom.current().nextDouble());
+                    jobs.rescheduleInSeconds(job.id(), delay, truncate(DispatchJobRepository.ERROR_PREFIX + e));
                 } catch (RuntimeException ignored) {
                     // lease expiry will hand it to another poll
                 }

@@ -11,8 +11,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param pollIntervalMs     worker poll interval
  * @param batchSize          jobs claimed per poll
  * @param leaseSeconds       how long a claimed job is owned before another worker may take it
- * @param retryDelaySeconds  first wait before searching again when nobody is available; doubles per
- *                           attempt up to {@code maxRetryDelaySeconds}. A rider coming online wakes
+ * @param retryDelaySeconds  first wait before searching again when nobody is available or the search
+ *                           failed; doubles per attempt up to {@code maxRetryDelaySeconds}, with jitter. A rider coming online wakes
  *                           waiting jobs at once, so the backoff never delays a real match
  * @param maxRetryDelaySeconds cap of that backoff
  * @param offlineAfterSeconds rider counts as offline after this much silence
@@ -34,8 +34,22 @@ public record DispatchProperties(List<Double> radiiKm, int searchLimit, int offe
         offlineAfterSeconds = offlineAfterSeconds <= 0 ? 60 : offlineAfterSeconds;
     }
 
-    /** Exponential backoff for "no rider available": retry, 2×, 4×, 8×, 16×, capped. */
-    public double noRiderDelaySeconds(int attempts) {
+    /**
+     * Wait before a job searches again, after "no rider available" or an error (Redis
+     * unreachable, a database blip): the exponential curve below with "equal jitter", a random
+     * point between half and all of it. Many orders that wait together then spread their retries
+     * out instead of all hitting a recovering store in the same instant, and the cap keeps them
+     * moving within {@code maxRetryDelaySeconds}. A rider coming online wakes both kinds at once.
+     *
+     * @param random a number in [0, 1), from the caller so tests can pin it
+     */
+    public double backoffSeconds(int attempts, double random) {
+        double full = backoffCeilingSeconds(attempts);
+        return full / 2 + random * full / 2;
+    }
+
+    /** The exponential curve before jitter: retry, 2×, 4×, 8×, 16×, capped. */
+    public double backoffCeilingSeconds(int attempts) {
         int doublings = Math.max(0, Math.min(attempts - 1, 4));
         return Math.min(retryDelaySeconds * (1 << doublings), maxRetryDelaySeconds);
     }

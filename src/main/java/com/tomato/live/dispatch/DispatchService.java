@@ -128,7 +128,9 @@ public class DispatchService {
                     json.write(Map.of("attempt", job.attempts(), "max_radius_km",
                             props.radiiKm().get(props.radiiKm().size() - 1))));
         }
-        jobs.rescheduleInSeconds(job.id(), props.noRiderDelaySeconds(job.attempts()), "no rider available");
+        jobs.rescheduleInSeconds(job.id(),
+                props.backoffSeconds(job.attempts(), java.util.concurrent.ThreadLocalRandom.current().nextDouble()),
+                "no rider available");
         return Outcome.NO_RIDER;
     }
 }

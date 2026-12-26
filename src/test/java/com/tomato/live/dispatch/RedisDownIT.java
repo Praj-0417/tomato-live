@@ -37,4 +37,22 @@ class RedisDownIT extends IntegrationTest {
         assertThat(jdbc.queryForObject("SELECT status FROM offers WHERE id = ?::uuid", String.class, offerId))
                 .isEqualTo("ACCEPTED");
     }
+
+    @Test
+    void aJobThatBackedOffOnAnErrorRunsAsSoonAsARiderComesOnline() {
+        double[] p = TestApi.randomPoint();
+        var a = api.actors(0, 1, 1, 1, p);
+        String orderId = api.readyOrder(a.customers().get(0), a.restaurants().get(0), 90);
+        // as if the search had failed on Redis and backed off far into the future
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> jdbc.update(
+                "UPDATE dispatch_jobs SET last_error = 'error: redis timed out', run_at = now() + interval '1 hour' "
+                        + "WHERE order_id = ?::uuid AND status = 'PENDING'", orderId) == 1);
+
+        Actor rider = api.actors(1, 0, 0, 1, p).riders().get(0);
+        api.ping(rider, p[0], p[1]);
+
+        Instant start = Instant.now();
+        api.awaitOffer(rider, orderId);
+        assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(10));
+    }
 }

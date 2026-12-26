@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.doubleThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -44,7 +46,9 @@ class DispatchWorkerTest {
 
         worker.poll();
 
-        verify(jobs).rescheduleInSeconds(eq(1L), anyDouble(), anyString());
+        // first error: between half and all of the 2 s base, marked as an error so a rider coming
+        // online wakes it
+        verify(jobs).rescheduleInSeconds(eq(1L), doubleThat(d -> d >= 1 && d <= 2), startsWith("error: "));
         verify(dispatch).process(good);
         verify(jobs, never()).rescheduleInSeconds(eq(2L), anyDouble(), anyString());
     }

@@ -74,10 +74,18 @@ public class DispatchJobRepository {
     }
 
     /** A rider came online: jobs backing off for lack of riders run on the next poll. */
+    /** Prefix of last_error when a job failed with an exception (for example Redis unreachable). */
+    public static final String ERROR_PREFIX = "error: ";
+
+    /**
+     * Runs backed-off jobs now: those that found no rider, and those that failed with an error.
+     * A rider coming online after a Redis outage is the sign that Redis answers again.
+     */
     public int wakeJobsWaitingForRiders() {
         return jdbc.update("""
                 UPDATE dispatch_jobs SET run_at = now(), updated_at = now()
-                WHERE status = 'PENDING' AND last_error = 'no rider available' AND run_at > now()""");
+                WHERE status = 'PENDING' AND run_at > now()
+                  AND (last_error = 'no rider available' OR last_error LIKE 'error: %')""");
     }
 
     public void complete(long jobId) {

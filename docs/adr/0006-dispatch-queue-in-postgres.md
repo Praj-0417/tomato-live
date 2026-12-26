@@ -15,8 +15,12 @@ parallel workers. Load is about 0.6 orders/s on average. The VM has 4 GB and alr
   claims up to 20 due jobs: PENDING with `run_at <= now()`, or RUNNING with an expired lease.
   It sets `RUNNING` and a 15 s lease (`locked_until`).
 - Each job is processed in its own transaction and is rescheduled, not deleted. After an offer
-  goes out, the job sleeps until the offer's `expires_at`. With no rider it retries in 2 s,
-  and on an error it records `last_error` and retries in 2 s. Accept closes the job as DONE;
+  goes out, the job sleeps until the offer's `expires_at`. With no rider, or on an error
+  (recorded in `last_error` as `error: ...`), it backs off exponentially with equal jitter:
+  1–2 s, 2–4, 4–8, then 7.5–15 s at most (`DispatchProperties.backoffSeconds`). Jitter keeps
+  many orders that failed together (Redis down) from retrying in the same instant. A rider
+  coming online wakes both kinds of backed-off job at once, so the backoff never delays a real
+  match after Redis returns. Accept closes the job as DONE;
   cancel closes it as CANCELLED.
 - **Safe with N instances.** SKIP LOCKED stops two pollers claiming the same job. If a lease
   expires while a slow worker is still busy, the order row lock (`FOR UPDATE`) serialises the two,
