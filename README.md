@@ -205,14 +205,24 @@ ignored on purpose): 100 riders, 300 orders in 2 minutes → 300 assigned and de
 
 ## AI usage log
 
-| Date | Tool | Task | What the human changed or decided |
+I designed the approach and made the decisions; Claude Code wrote the code, tests and docs to that
+direction, and AI review and QA sessions that I set up found most of the bugs, which I triaged.
+
+**Design decisions I made**
+
+- Stack, the modular monolith, and the 3-UPDATE accept in one transaction with unique indexes as the guarantee.
+- Replayed payment webhooks return 409 `DUPLICATE_EVENT` (the brief only says "rejected").
+- Batching only when busy, so the nearest free rider always wins in quiet times.
+- Rider offers return exactly `{offer_id, order_id}`, as the brief states.
+- Dispatch retries back off exponentially with jitter, instead of a flat 2 s.
+- No Postgres fallback for rider locations: dispatch pauses while Redis is down, by choice.
+- Deploy with no stored key: SSH closed, GitHub OIDC with Azure run-command.
+- Gemini free tier for AI support, with every model answer checked against real order data.
+- Quality bar: test against the brief, not the README; one approved live load test.
+
+| Date | Tool | Work | My part |
 |---|---|---|---|
-| 2026-12-21 | Claude Code (Opus) | Agent team setup (AGENTS.md, subagents, hooks) | Wrote the orchestration prompt, stack and non-negotiables |
-| 2026-12-21 | Claude Code (Opus) | Schema, auth, orders, idempotency, webhook, dispatch, tracking, support, tests, deploy files | Chose the stack and the 3-UPDATE accept design up front; chose 409 for replayed webhooks after Claude flagged the brief's wording |
-| 2026-12-21 | Claude subagents | Concurrency, security and spec reviews; docs drafts | Findings fixed: worker deadlock on rider locks, cancel-vs-offer race, placeholder secrets, query-token scope |
-| 2026-12-21 | Claude (separate review session) | Harsh tech-lead review with probe tests | Asked for the review; all 9 major findings were fixed (offline = no location ping, price floor, refund flag, SSE shutdown and ordering, self-healing tracking, logging, module cycles, missing tests) |
-| 2026-12-22 | Claude Code (Opus) | Minor review fixes, CI simulator, coverage, batching + surge bonus | Asked for everything except the live deploy; trade-offs Claude chose are recorded in ADRs 0002, 0007 and 0009 |
-| 2026-12-23 | Claude Code (DevOps thread) | Azure VM, Compose + Caddy, OIDC deploy via run-command, backups, uptime monitor | Chose Azure for Students, approved each paid resource, kept SSH closed (no stored key), picked Gemini free tier and entered the key on the server |
-| 2026-12-24 | Claude (separate QA and review sessions) | QA against the brief (13 bugs) and a second code review | Set the rule "test against the brief, not the README"; approved one live load run; all bugs except the deliberate N2 trade-off fixed |
-| 2026-12-25 | Claude Code (Opus) | AI answer guards (Hindi/Hinglish, echo, script, injection), batching rule, offers shape | Chose "batch only when busy" so the nearest rider wins in quiet times; asked for the offers list to be exactly `{offer_id, order_id}`; ran live Gemini probes until 0 false statuses |
-| 2026-12-26 | Claude Code (Opus) | 1 s Redis timeout with `RedisDownIT`; dispatch retry backoff with jitter; design and onboarding docs | Found the Redis hang while studying the code; asked for exponential backoff with jitter; decided not to build a Postgres location fallback |
+| 21-22 Dec | Claude Code | Schema, all modules, tests, simulator, batching and surge bonus | Wrote the spec and non-negotiables; chose the design above |
+| 21-24 Dec | Claude review sessions | Tech-lead code reviews and an independent QA run against the brief | Commissioned them; decided which findings to fix and which trade-offs to keep (ADR 0002) |
+| 23 Dec | Claude Code | Azure VM, Compose + Caddy, CI deploy with rollback | Chose the host and approved each resource; entered secrets on the server myself |
+| 24-26 Dec | Claude Code | AI answer guards, offers shape, 1 s Redis timeout, retry backoff | Reviewed the AI guard rules, asked for live Gemini probes, asked how dispatch behaves with Redis down, set the backoff approach |
